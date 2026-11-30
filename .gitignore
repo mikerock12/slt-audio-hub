@@ -1,0 +1,28 @@
+# Gradle & Android build outputs
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Android signing secrets (never commit keystores or credentials)
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# Rust build artifacts (keep Cargo.lock tracked for reproducible builds per §15)
+native/dsp/target/
+
+# Generated JNI shared libraries copied at build time
+app/src/main/jniLibs/
+audio/engine/src/main/jniLibs/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
