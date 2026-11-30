@@ -1,0 +1,29 @@
+{
+  "fixtureName": "slt_sync_illustrative_3_speakers_48khz",
+  "description": "Fixture deterministica de referencia para host tests (sem audio comercial). Baseada na secao 6.3 da especificacao v2.0.",
+  "sampleRateHz": 48000,
+  "probeBandHz": [500, 6000],
+  "probeDurationMs": 80,
+  "probeLevelDbfs": -24.0,
+  "speakers": [
+    {
+      "id": "fixture-spk-jbl",
+      "label": "Caixa A (Ref Rapida)",
+      "simulatedMedianUs": 125000,
+      "expectedAdditionalDelayUs": 215000
+    },
+    {
+      "id": "fixture-spk-sony",
+      "label": "Caixa B (Intermediaria)",
+      "simulatedMedianUs": 210000,
+      "expectedAdditionalDelayUs": 130000
+    },
+    {
+      "id": "fixture-spk-philips",
+      "label": "Caixa C (Mais Lenta / Ancora)",
+      "simulatedMedianUs": 340000,
+      "expectedAdditionalDelayUs": 0
+    }
+  ],
+  "targetArrivalUs": 340000
+}

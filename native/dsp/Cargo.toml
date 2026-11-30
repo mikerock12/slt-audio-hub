@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "slt-dsp",
+    "slt-dsp-jni",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Maicon Nunes <contato@smellsliketech.com.br>"]
