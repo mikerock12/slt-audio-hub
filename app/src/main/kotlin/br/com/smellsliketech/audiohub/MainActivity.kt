@@ -1,0 +1,519 @@
+package br.com.smellsliketech.audiohub
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import br.com.smellsliketech.audiohub.core.model.ChannelPresetKind
+import br.com.smellsliketech.audiohub.core.model.SyncProfileModel
+import br.com.smellsliketech.audiohub.core.model.TestSignalKind
+import br.com.smellsliketech.audiohub.core.platform.PermissionHelper
+import br.com.smellsliketech.audiohub.feature.calibration.CalibrationScreen
+import br.com.smellsliketech.audiohub.feature.channels.ChannelStudioScreen
+import br.com.smellsliketech.audiohub.feature.diagnostics.DiagnosticsScreen
+import br.com.smellsliketech.audiohub.feature.groups.GroupsScreen
+import br.com.smellsliketech.audiohub.feature.motion.MotionSurroundScreen
+import br.com.smellsliketech.audiohub.feature.player.PlayerScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * All 9 primary navigation destinations specified in §9:
+ * Início, Caixas, Sincronia, Canais, Motion, Player, Perfis, Diagnóstico, Configurações.
+ */
+enum class HubTab(val labelPt: String) {
+    HOME("Início"),
+    GROUPS("Caixas"),
+    SYNC("Sincronia"),
+    CHANNELS("Canais"),
+    MOTION("Motion"),
+    PLAYER("Player"),
+    PROFILES("Perfis"),
+    DIAGNOSTICS("Diagnóstico"),
+    SETTINGS("Configurações")
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            val vm: AudioHubViewModel = viewModel()
+            val darkTheme by vm.prefs.darkThemeFlow.collectAsState(initial = true)
+            val reduceMotion by vm.prefs.reduceMotionFlow.collectAsState(initial = false)
+
+            SltAudioHubTheme(darkTheme = darkTheme) {
+                AudioHubRootApp(
+                    vm = vm,
+                    darkTheme = darkTheme,
+                    reduceMotion = reduceMotion,
+                    onLaunchSystemBluetooth = {
+                        runCatching { startActivity(PermissionHelper.bluetoothSettingsIntent()) }
+                    },
+                    onTakePersistableUri = { uri ->
+                        runCatching {
+                            contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun AudioHubRootApp(
+    vm: AudioHubViewModel,
+    darkTheme: Boolean,
+    reduceMotion: Boolean,
+    onLaunchSystemBluetooth: () -> Unit,
+    onTakePersistableUri: (android.net.Uri) -> Unit
+) {
+    var currentTab by rememberSaveable { mutableStateOf(HubTab.HOME) }
+
+    val speakers by vm.inspector.speakers.collectAsState()
+    val routes by vm.inspector.reportedOutputRoutes.collectAsState()
+    val capabilities by vm.inspector.capabilities.collectAsState()
+    val opState by vm.stateMachine.state.collectAsState()
+    val activeGroup by vm.activeGroup.collectAsState()
+    val savedGroups by vm.savedGroups.collectAsState()
+    val selectedIds by vm.selectedSpeakerIds.collectAsState()
+    val selectedBackend by vm.selectedBackend.collectAsState()
+    val selectedSaf by vm.selectedSafUri.collectAsState()
+    val experiments by vm.experiments.collectAsState()
+    val lastExport by vm.lastExportMessage.collectAsState()
+    val isCalibrating by vm.isCalibrating.collectAsState()
+    val calSpeaker by vm.calibratingSpeakerName.collectAsState()
+    val calValidCount by vm.calibrationValidCount.collectAsState()
+    val latestProbe by vm.latestProbe.collectAsState()
+    val draftProfile by vm.draftSyncProfile.collectAsState()
+    val savedProfiles by vm.savedSyncProfiles.collectAsState()
+    val motionConfig by vm.motionConfig.collectAsState()
+    val bannerMessage by vm.uiBannerMessage.collectAsState()
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        vm.refreshRoutes()
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        vm.refreshRoutes()
+    }
+
+    val safPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onTakePersistableUri(uri)
+            vm.onSafUriSelected(uri.toString(), uri.lastPathSegment ?: "Áudio Local SAF")
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("SLT Audio Hub", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${opState.phase.labelPt} · ${activeGroup?.preferredBackend?.displayNamePt ?: "OEM_SHARED"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                },
+                actions = {
+                    // Always-accessible Emergency Stop / Restore button per §9
+                    Button(
+                        onClick = { vm.emergencyStopAllAudio() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFC92A2A),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .semantics {
+                                contentDescription = "Botão de emergência: parar todo o áudio e restaurar estado seguro"
+                            }
+                    ) {
+                        Text("Parar Áudio")
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            Surface(tonalElevation = 4.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HubTab.entries.forEach { tab ->
+                        FilterChip(
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab },
+                            label = { Text(tab.labelPt) }
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            // Force recomposition observation of `speakers`
+            val mergedSpeakers = (speakers + vm.combinedSpeakers()).distinctBy { it.id }
+
+            when (currentTab) {
+                HubTab.HOME -> HomeOverviewScreen(
+                    activeSpeakersCount = mergedSpeakers.count { it.isConnected },
+                    activeGroup = activeGroup,
+                    capabilities = capabilities,
+                    bannerMessage = bannerMessage,
+                    onQuickPartyMode = {
+                        vm.selectChannelPreset(ChannelPresetKind.PARTY_MIRROR)
+                        vm.playActiveSource()
+                    },
+                    onOpenDiagnostics = { currentTab = HubTab.DIAGNOSTICS },
+                    onOpenGroups = { currentTab = HubTab.GROUPS },
+                    onOpenSync = { currentTab = HubTab.SYNC },
+                    onOpenPlayer = { currentTab = HubTab.PLAYER }
+                )
+                HubTab.GROUPS -> GroupsScreen(
+                    discoveredSpeakers = mergedSpeakers,
+                    selectedSpeakerIds = selectedIds,
+                    selectedBackend = selectedBackend,
+                    capabilities = capabilities,
+                    savedGroups = savedGroups,
+                    activeGroup = activeGroup,
+                    onToggleSpeakerSelection = vm::toggleSpeakerSelection,
+                    onSelectBackend = vm::selectBackendExplicitly,
+                    onAddSimulatedBenchPairForDemo = vm::addVirtualBenchFixturePair,
+                    onAddLanReceiverEndpoint = vm::addLanReceiverEndpoint,
+                    onSaveAndActivateGroup = vm::saveAndActivateGroup,
+                    onActivateExistingGroup = vm::activateExistingGroup,
+                    onOpenBluetoothSettings = onLaunchSystemBluetooth
+                )
+                HubTab.SYNC -> CalibrationScreen(
+                    activeGroup = activeGroup,
+                    capabilities = capabilities,
+                    hasMicPermission = vm.hasMicPermission(),
+                    isCalibrating = isCalibrating,
+                    calibratingSpeakerName = calSpeaker,
+                    validCountZeroToTwelve = calValidCount,
+                    latestProbe = latestProbe,
+                    currentDraftProfile = draftProfile,
+                    savedProfiles = savedProfiles,
+                    onRequestMicPermission = {
+                        micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                    },
+                    onPreviewProbeTone = { dbfs ->
+                        vm.playDiagnosticSignal(TestSignalKind.SAFE_CHIRP_500_6000, dbfs)
+                    },
+                    onStartSpeakerCalibration = vm::startSpeakerCalibration,
+                    onSimulateSyntheticBenchCalibration = vm::runSyntheticBenchCalibrationFixture,
+                    onCancelCalibration = vm::cancelCalibrationImmediately,
+                    onApplyAndValidateDraftProfile = vm::applyAndValidateDraftProfile,
+                    onSaveDraftProfile = vm::saveDraftSyncProfile,
+                    onAdjustManualTrimMs = vm::adjustDraftManualTrimMs
+                )
+                HubTab.CHANNELS -> ChannelStudioScreen(
+                    activeGroup = activeGroup,
+                    capabilities = capabilities,
+                    onSelectPreset = vm::selectChannelPreset,
+                    onAssignSpeakerRole = vm::assignSpeakerRole,
+                    onMoveSpeaker2D = vm::moveSpeaker2D,
+                    onIdentifySpeaker = vm::identifySpeaker,
+                    onTestStereoAlternating = {
+                        vm.playDiagnosticSignal(TestSignalKind.LEFT_RIGHT_ALTERNATING)
+                    },
+                    onNavigateToDiagnostics = { currentTab = HubTab.DIAGNOSTICS }
+                )
+                HubTab.MOTION -> MotionSurroundScreen(
+                    config = motionConfig,
+                    capabilities = capabilities,
+                    reduceMotionAccessibility = reduceMotion,
+                    monoInputDetected = false,
+                    onUpdateConfig = vm::updateMotionConfig,
+                    onSelectPreset = vm::selectMotionPreset
+                )
+                HubTab.PLAYER -> PlayerScreen(
+                    activeGroup = activeGroup,
+                    operationalPhase = opState.phase,
+                    selectedTrackTitle = selectedSaf?.displayTitle,
+                    statusMessage = bannerMessage,
+                    onPickSafAudioFile = { safPickerLauncher.launch(arrayOf("audio/*")) },
+                    onPlayLocalOrDemo = vm::playActiveSource,
+                    onPausePlayback = vm::pausePlayback,
+                    onStopPlayback = vm::stopPlayback,
+                    onUseNativeExternalAppMode = vm::activateExternalAppPassiveMode
+                )
+                HubTab.PROFILES -> ProfilesScreen(
+                    profiles = savedProfiles,
+                    currentRouteGeneration = capabilities.routeGeneration
+                )
+                HubTab.DIAGNOSTICS -> DiagnosticsScreen(
+                    speakers = mergedSpeakers,
+                    routes = routes,
+                    capabilities = capabilities,
+                    experiments = experiments,
+                    hasBtPermission = vm.hasBluetoothPermission(),
+                    lastExportMessage = lastExport,
+                    onRequestBtPermission = {
+                        btPermissionLauncher.launch(PermissionHelper.requiredBluetoothPermissions().toTypedArray())
+                    },
+                    onOpenOemBluetoothSettings = onLaunchSystemBluetooth,
+                    onRefreshSnapshot = vm::refreshRoutes,
+                    onPlayTestSignal = { kind -> vm.playDiagnosticSignal(kind) },
+                    onRunFanoutProbeT5 = vm::runFanoutProbeT5,
+                    onUpdateExperimentVerdict = vm::updateExperimentVerdict,
+                    onExportRedactedReport = vm::exportRedactedDiagnosticReports
+                )
+                HubTab.SETTINGS -> SettingsScreen(
+                    darkTheme = darkTheme,
+                    reduceMotion = reduceMotion,
+                    onToggleDarkTheme = { enabled ->
+                        CoroutineScope(Dispatchers.IO).launch { vm.prefs.setDarkTheme(enabled) }
+                    },
+                    onToggleReduceMotion = { enabled ->
+                        CoroutineScope(Dispatchers.IO).launch { vm.prefs.setReduceMotion(enabled) }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeOverviewScreen(
+    activeSpeakersCount: Int,
+    activeGroup: br.com.smellsliketech.audiohub.core.model.SpeakerGroup?,
+    capabilities: br.com.smellsliketech.audiohub.core.model.CapabilitySnapshot,
+    bannerMessage: String,
+    onQuickPartyMode: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onOpenGroups: () -> Unit,
+    onOpenSync: () -> Unit,
+    onOpenPlayer: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Central de Som Multicaixas — Smells Like Tech",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = bannerMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Resumo da Sessão Real", fontWeight = FontWeight.Bold)
+                    Text("• Saídas Bluetooth/Externas conectadas agora: $activeSpeakersCount")
+                    Text("• Grupo selecionado: ${activeGroup?.name ?: "Nenhum (abra a aba Caixas)"}")
+                    Text("• Gate G1 (Mesma música em 2+ caixas): ${if (capabilities.isGateG1Passed) "VERIFIED" else "Aguardando confirmação T1"}")
+                    Text("• Gate G2 (Isolamento individual DSP): ${if (capabilities.isGateG2Passed) "VERIFIED" else "Modo compartilhado simples ativo"}")
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Ações Rápidas", fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onQuickPartyMode) {
+                            Text("Iniciar Modo Festa (Mesma Música)")
+                        }
+                        OutlinedButton(onClick = onOpenGroups) {
+                            Text("Configurar Caixas")
+                        }
+                        OutlinedButton(onClick = onOpenPlayer) {
+                            Text("Abrir Player SAF")
+                        }
+                        OutlinedButton(onClick = onOpenSync) {
+                            Text("SLT Sync (12 Sinais)")
+                        }
+                        OutlinedButton(onClick = onOpenDiagnostics) {
+                            Text("Diagnóstico P0 (T0–T10)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilesScreen(
+    profiles: List<SyncProfileModel>,
+    currentRouteGeneration: Long
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(
+                text = "Perfis de Sincronização de Caixas",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                text = "Distingue valores medidos, aplicados e validados. Perfis capturados em rotas antigas exigem revalidação antes de aplicação automática.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (profiles.isEmpty()) {
+            item {
+                Text("Nenhum perfil salvo ainda. Execute a medição de 12 sinais na aba Sincronia.")
+            }
+        } else {
+            items(profiles, key = { it.profileId }) { p ->
+                val isStale = p.routeGenerationAtCapture != currentRouteGeneration
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${p.environmentName} — ${if (isStale) "STALE (Rota alterada, revalidar)" else p.status.labelPt}",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("Backend: ${p.backendKind.displayNamePt} · Microfone: ${p.microphoneTypeLabel}")
+                        p.endpoints.forEach { ep ->
+                            Text(
+                                text = "• ${ep.speakerName}: Mediana ${"%.1f".format(ep.medianLatencyUs / 1000.0)} ms · Compensação +${"%.1f".format(ep.totalTargetDelayUs / 1000.0)} ms",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    darkTheme: Boolean,
+    reduceMotion: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit,
+    onToggleReduceMotion: (Boolean) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(
+            text = "Configurações, Acessibilidade e Privacidade",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() }
+        )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tema Escuro SLT (Preto & Laranja)", fontWeight = FontWeight.Medium)
+                    Switch(checked = darkTheme, onCheckedChange = onToggleDarkTheme)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Reduzir Animações Visuais (Acessibilidade)", fontWeight = FontWeight.Medium)
+                    Switch(checked = reduceMotion, onCheckedChange = onToggleReduceMotion)
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Compromissos de Segurança e Privacidade", fontWeight = FontWeight.SemiBold)
+                Text("• Sem root, sem modificação de firmware e sem reflexão de APIs ocultas.", style = MaterialTheme.typography.bodySmall)
+                Text("• Zero telemetria externa e zero gravação permanente de microfone.", style = MaterialTheme.typography.bodySmall)
+                Text("• Relatórios de diagnóstico redigem endereços MAC e build fingerprint por padrão.", style = MaterialTheme.typography.bodySmall)
+                Text("• Idioma padrão: Português (pt-BR) · Smells Like Tech v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
