@@ -1,0 +1,31 @@
+# Relatório de Compatibilidade — SLT Audio Hub
+
+**Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
+**Revisão:** 2.0 — 2026-11-30
+
+---
+
+## 1. Matriz de capacidades arquiteturais vs. comprovação física
+
+| Capacidade | Código / Host | Bancada Física (POCO X7 Pro) | Condição de Liberação na UI |
+|---|---|---|---|
+| Enumeração de caixas pareadas e saídas `AudioManager` | Implementado (`API 31–36+`) | `NOT_TESTED` | Permissão `BLUETOOTH_CONNECT` concedida |
+| Inspeção de rotas múltiplas (`AudioRouting.getRoutedDevices()`) | Implementado (`API 36+`, fallback `getRoutedDevice()`) | `NOT_TESTED` | Guard automático de `SDK_INT` |
+| Compartilhamento nativo do sistema (`OEM_SHARED`) | Implementado | `NOT_TESTED` | Liberado ao confirmar `T1` (`G1`) |
+| Reprodução local SAF + Media3 + MediaSession | Implementado | `NOT_TESTED` | Disponível em `APP_SINGLE`, `OEM_SHARED` e modos avançados |
+| Fan-out PCM multipista (`APP_FANOUT`) | Implementado | `NOT_TESTED` | Bloqueado até aprovação física de `T5`/`T6` (`G2`) |
+| `SLT Sync` — Medição acústica de 12 sinais | Implementado | `NOT_TESTED` | Microfone embutido `TYPE_BUILTIN_MIC` confirmado (`T8`) |
+| `SLT Sync` — Aplicação individual de delay | Implementado | `NOT_TESTED` | Exige `perEndpointDelay == VERIFIED` (`G2`/`G3`); caso contrário opera em `MEASURED_ONLY` |
+| `SLT Channel Studio` (`L/R/C/Mono/2.1`) | Implementado | `NOT_TESTED` | Exige `perEndpointChannel == VERIFIED` (`G2`/`G4`) |
+| `SLT Motion Surround` físico entre grupos de caixas | Implementado | `NOT_TESTED` | Exige `G2`/`G4`; sem `G2`, exibe apenas `Efeito estéreo local` no player interno |
+| `LE_SHARED` (LE Audio unicast / Auracast broadcast) | Implementado | `NOT_TESTED` | Requer suporte na ROM + caixas receptoras LE Audio/Auracast compatíveis (`T9`) |
+| `WIFI_RECEIVER` (`:receiver` em Android secundário via LAN) | Implementado | `NOT_TESTED` | Independente de suporte Dual Audio Bluetooth; requer Wi-Fi local e pareamento autenticado |
+| Captura de terceiros (`AudioPlaybackCapture`) | Implementado | `NOT_TESTED` | Apenas apps que permitem captura sem DRM e com isolamento confirmado |
+
+---
+
+## 2. Restrições documentadas da plataforma Android e HyperOS
+
+1. **Dual Audio / Compartilhamento Bluetooth A2DP:** embora o POCO X7 Pro documente compartilhamento de áudio Bluetooth e Bluetooth 6.0, o Android público geralmente gerencia o espelhamento A2DP dentro do serviço de sistema/HAL sem expor sinks `AudioTrack` separados ao APK comum. Se `T5`/`T6` demonstrarem que dois `AudioTrack`s convergem na mesma mistura OEM, o aplicativo manterá `OEM_SHARED` ativo para tocar a mesma música em todas as caixas (`G1`) e marcará `APP_FANOUT` como `UNSUPPORTED` para aquela combinação, sugerindo `WIFI_RECEIVER` caso o usuário deseje `SLT Sync` aplicado, `Channel Studio` ou `Motion Surround` físico.
+2. **LE Audio e Auracast:** caixas Bluetooth Classic (A2DP apenas) **não** se tornam receptoras Auracast por atualização do app no telefone. O transporte `LE_SHARED` só atua quando tanto o telefone quanto os receptores suportam LE Audio.
+3. **Apps de streaming (Spotify, YouTube etc.):** funcionam naturalmente no modo `OEM_SHARED` porque o sistema operacional roteia o mix principal. A captura para DSP próprio (`AudioPlaybackCaptureConfiguration`) depende exclusivamente da política `allowAudioPlaybackCapture` do app de origem e de ausência de DRM.
