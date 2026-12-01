@@ -99,7 +99,7 @@ fun PlayerScreen(
                         Text("Ativar 2º Plano para Apps Externos")
                     }
                     OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                        Text("Seletor de Saída / Dual Audio")
+                        Text("Seletor de Saída (troca de rota)")
                     }
                 }
                 Text(

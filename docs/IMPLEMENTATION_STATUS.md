@@ -1,6 +1,6 @@
 # Status de Implementação — SLT Audio Hub
 
-**Revisão:** 2.0 / Release `0.3.2-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)
+**Revisão:** 2.0 / Release `0.3.3-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)
 **Última atualização:** 2026-12-01  
 **Dispositivo físico via ADB durante build:** `Nenhum dispositivo conectado` (`adb devices` vazio — resultados físicos permanecem `NOT_TESTED`; correções de descoberta multicaixas Bluetooth e `SLT Sync 2,0 s` baseadas em evidência real do POCO X7 Pro com `AG-04` + `SP600`).
 
@@ -30,6 +30,7 @@
 | `AH-018` | Build de APKs, manual pt-BR, relatório de compatibilidade, licenças/SBOM e CI | `DONE` | `NOT_TESTED` | Assinatura de produção mantida fora do Git sob controle exclusivo do proprietário. |
 | `AH-019` | Descoberta multi-Bluetooth (`BluetoothProfile.A2DP`/`LE_AUDIO` + Seletor de Saída), `SLT Sync` full-duplex 2 s + passa-faixa `420–6800 Hz`, Serviço em 2º plano (`DynamicsProcessing` para apps externos) e **Teste de Som + EQ 3 bandas** (`:feature:soundcheck`, Room v3) | `DONE` | `NOT_TESTED` | Release `0.3.0-beta.1` (`versionCode = 2`). |
 | `AH-020` | Saída dupla por adição de rotas (`selectRoute`, sem `transferTo`), confirmação assíncrona e fallback guiado HyperOS | `DONE` | `NOT_TESTED` | Release `0.3.2-beta.1` (`versionCode = 4`). Corrige a alternância AG-04/SP600 observada em `0.3.1`; `T1`/`T2` ainda exigem bancada. |
+| `AH-021` | Diagnóstico A2DP por caixa via `isA2dpPlaying` e fluxo HyperOS sem rotular troca de rota como Dual Audio | `DONE` | `NOT_TESTED` | Release `0.3.3-beta.1` (`versionCode = 5`). Em `0.3.2`, a HyperOS continuou expondo apenas uma rota selecionável; o app não declara ativação automática quando a ROM não oferece `selectableRoutes`. |
 | `AH-LAB` | Módulo experimental isolado `:lab:shizuku` e ADR 0006 | `DONE` | `NOT_TESTED` | Totalmente desacoplado de `:app` e `:receiver`. |
 
 ---
