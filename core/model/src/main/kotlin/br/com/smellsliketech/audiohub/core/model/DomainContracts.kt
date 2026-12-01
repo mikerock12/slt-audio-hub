@@ -96,6 +96,27 @@ data class BackgroundHubStatus(
     val statusSummaryPt: String = "Central em 2º plano desativada."
 )
 
+object SpeakerNameSanitizer {
+    private val hyperOsVolumePrefixes = listOf(
+        "dontapplycevolume",
+        "dontapplyabsvolume",
+        "dontapplyabs"
+    )
+
+    fun clean(rawName: String?): String {
+        if (rawName.isNullOrBlank()) return ""
+        var result = rawName.trim()
+        for (prefix in hyperOsVolumePrefixes) {
+            if (result.startsWith(prefix, ignoreCase = true)) {
+                result = result.substring(prefix.length).trim()
+            }
+        }
+        return result
+    }
+
+    fun canonicalKey(rawName: String?): String = clean(rawName).lowercase()
+}
+
 @Serializable
 data class SpeakerDevice(
     val id: EndpointId,
