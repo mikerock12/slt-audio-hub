@@ -299,7 +299,7 @@ fun AudioHubRootApp(
                     onRequestBtPermission = requestBtPermissionsAction,
                     onToggleSpeakerSelection = vm::toggleSpeakerSelection,
                     onSelectAllConnectedSpeakers = vm::selectAllConnectedSpeakers,
-                    onActivateSingleSpeakerRoute = vm::activateSpeakerRoute,
+                    onAddSpeakerToSharedPlayback = vm::addSpeakerToSharedPlayback,
                     onTryDualAudioMultiRoute = onTryDualAudioMultiRoute,
                     onSelectBackend = vm::selectBackendExplicitly,
                     onAddSimulatedBenchPairForDemo = vm::addVirtualBenchFixturePair,
