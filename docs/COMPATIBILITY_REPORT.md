@@ -1,7 +1,7 @@
 # Relatório de Compatibilidade — SLT Audio Hub
 
 **Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
-**Revisão:** 2.0 / `0.3.2-beta.1` — 2026-12-01
+**Revisão:** 2.0 / `0.3.3-beta.1` — 2026-12-01
 
 ---
 
@@ -32,3 +32,4 @@
 2. **LE Audio e Auracast:** caixas Bluetooth Classic (A2DP apenas) **não** se tornam receptoras Auracast por atualização do app no telefone. O transporte `LE_SHARED` só atua quando tanto o telefone quanto os receptores suportam LE Audio.
 3. **Apps de streaming (Spotify, YouTube etc.):** funcionam naturalmente no modo `OEM_SHARED` porque o sistema operacional roteia o mix principal. A captura para DSP próprio (`AudioPlaybackCaptureConfiguration`) depende exclusivamente da política `allowAudioPlaybackCapture` do app de origem e de ausência de DRM.
 4. **Adição versus transferência de rota:** a partir de `0.3.2-beta.1`, a saída dupla usa `RoutingController.selectRoute()` e preserva as rotas já selecionadas; `transferTo()` fica restrito a solo/calibração. A API pode ignorar rotas ausentes de `selectableRoutes`, caso em que o app abre o Compartilhar áudio nativo. A confirmação visual é `SUPPORTED_REPORTED`; somente `T1`/`T2` comprovam áudio físico simultâneo.
+5. **Limitação observada na HyperOS:** mesmo com `selectRoute`, a combinação reportada pelo usuário continuou apresentando apenas uma rota selecionável. Em `0.3.3-beta.1`, o app não apresenta esse seletor como Dual Audio e consulta `BluetoothA2dp.isA2dpPlaying()` por dispositivo durante a reprodução. Se a HyperOS compartilha internamente sem expor as duas rotas ao MediaRouter2, o diagnóstico usa o estado A2DP reportado; se o Bluetooth também não reportar reprodução, o app mantém a limitação explícita em vez de anunciar sucesso.

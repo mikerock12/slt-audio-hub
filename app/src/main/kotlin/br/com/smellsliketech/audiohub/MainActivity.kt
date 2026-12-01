@@ -522,7 +522,7 @@ private fun HomeOverviewScreen(
                         )
                     }
                     OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                        Text("Abrir Seletor de Saída / Dual Audio do Sistema")
+                        Text("Abrir Seletor de Saída (troca de rota)")
                     }
                 }
             }
