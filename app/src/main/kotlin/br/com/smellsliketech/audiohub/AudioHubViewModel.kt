@@ -58,6 +58,7 @@ import br.com.smellsliketech.audiohub.core.platform.PlatformAudioInspector
 import br.com.smellsliketech.audiohub.feature.calibration.AcousticCalibrationRunner
 import br.com.smellsliketech.audiohub.feature.calibration.CalibrationStatsPlanner
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -149,6 +150,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     private val speakerCalibrationAccumulator =
         mutableMapOf<EndpointId, Pair<String, CalibrationStatsPlanner.RobustSummary>>()
     private var calibrationJob: Job? = null
+    private var userManuallyEditedSelection = false
 
     val savedSyncProfiles: StateFlow<List<SyncProfileModel>> = dao.observeSyncProfiles()
         .map { rows ->
@@ -181,11 +183,12 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
 
     init {
         inspector.startObserving()
-        // Auto-preselect connected speakers initially when user hasn't picked a set yet
+        // Dynamically select all connected speakers as they appear (including async A2DP/MediaRouter2 discovery)
+        // until the user manually customizes individual checkboxes.
         viewModelScope.launch {
             inspector.speakers.collect { list ->
                 val connectedIds = list.filter { it.isConnected }.map { it.id }.toSet()
-                if (_selectedSpeakerIds.value.isEmpty() && connectedIds.isNotEmpty()) {
+                if (!userManuallyEditedSelection && connectedIds.isNotEmpty() && _selectedSpeakerIds.value != connectedIds) {
                     _selectedSpeakerIds.value = connectedIds
                     _selectedBackend.value = BackendSelectionPolicy.recommendBackend(
                         members = list.filter { it.id in connectedIds },
@@ -266,10 +269,32 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     fun openSystemMediaOutputSwitcher(uiContext: Context) {
         val opened = inspector.openSystemMediaOutputSwitcher(uiContext)
         _uiBannerMessage.value = if (opened) {
-            "Seletor de Saída / Dual Audio aberto. Marque suas caixas conectadas para reprodução simultânea."
+            "Seletor de Saída aberto. Para tocar nas 2 caixas ao mesmo tempo na HyperOS, ative Compartilhar Áudio nas Configurações Bluetooth ou na Central de Controle."
         } else {
             "Abra as Configurações Bluetooth da HyperOS para ativar o compartilhamento de áudio."
         }
+    }
+
+    fun activateSpeakerRoute(endpointId: EndpointId) {
+        val name = combinedSpeakers().firstOrNull { it.id == endpointId }?.aliasName ?: "Caixa"
+        val transferred = inspector.transferToSpeaker(endpointId)
+        _uiBannerMessage.value = if (transferred) {
+            "Saída de áudio transferida para '$name'."
+        } else {
+            "Não foi possível transferir automaticamente para '$name'; use o Seletor de Saída."
+        }
+    }
+
+    fun tryActivateDualAudioRoutes(uiContext: Context) {
+        val triedMulti = inspector.trySelectAllConnectedRoutesSimultaneously()
+        val activeAfter = inspector.speakers.value.count { it.isActiveOutputRoute }
+        if (triedMulti && activeAfter >= 2) {
+            _uiBannerMessage.value = "Saída dupla ativada! $activeAfter caixas estão tocando simultaneamente."
+            return
+        }
+        runCatching { uiContext.startActivity(PermissionHelper.bluetoothSettingsIntent()) }
+        _uiBannerMessage.value =
+            "Para tocar nas 2 caixas ao mesmo tempo no POCO X7 Pro: toque na seta '>' ao lado da segunda caixa no Bluetooth e ative 'Compartilhar áudio / Dual Audio' (ou no player da Central de Controle HyperOS)."
     }
 
     fun selectAllConnectedSpeakers() {
@@ -278,6 +303,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
             _uiBannerMessage.value = "Nenhuma caixa conectada no momento."
             return
         }
+        userManuallyEditedSelection = false
         _selectedSpeakerIds.value = connected.map { it.id }.toSet()
         _selectedBackend.value = BackendSelectionPolicy.recommendBackend(
             members = connected,
@@ -289,6 +315,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleSpeakerSelection(id: EndpointId) {
+        userManuallyEditedSelection = true
         val next = _selectedSpeakerIds.value.toMutableSet()
         if (!next.add(id)) next.remove(id)
         _selectedSpeakerIds.value = next
@@ -487,6 +514,10 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
 
     fun setSoundCheckSoloEndpoint(endpointId: EndpointId?) {
         soundCheckEngine.setSoloEndpoint(endpointId)
+        if (endpointId != null && inspector.speakers.value.count { it.isActiveOutputRoute } < 2) {
+            // When OS routes 1 Bluetooth speaker at a time, transfer output directly to the soloed speaker
+            inspector.transferToSpeaker(endpointId)
+        }
         val label = if (endpointId == null) {
             "Ouvindo todas as caixas do grupo."
         } else {
@@ -766,6 +797,15 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
             _calibratingSpeakerName.value = member.displayName
             _calibrationValidCount.value = 0
             stateMachine.transition(OperationalPhase.CALIBRATING, "Calibrando ${member.displayName} (12 sinais)")
+
+            val speakerObj = combinedSpeakers().firstOrNull { it.id == member.endpointId }
+            val activeRouteCount = inspector.speakers.value.count { it.isActiveOutputRoute }
+            if (speakerObj != null && speakerObj.isConnected && !speakerObj.isActiveOutputRoute && activeRouteCount < 2) {
+                if (inspector.transferToSpeaker(member.endpointId)) {
+                    delay(850L)
+                    inspector.refreshSnapshot("CalibrationRouteSwitch")
+                }
+            }
 
             val devInfoId = combinedSpeakers().firstOrNull { it.id == member.endpointId }?.androidAudioDeviceId
             val result = calibrationRunner.measureSingleSpeakerTwelveProbes(
