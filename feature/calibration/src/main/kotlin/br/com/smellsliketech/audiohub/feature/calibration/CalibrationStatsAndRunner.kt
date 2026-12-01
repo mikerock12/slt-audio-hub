@@ -5,7 +5,6 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioTimestamp
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import br.com.smellsliketech.audiohub.audio.engine.RustDspNative
@@ -17,7 +16,6 @@ import br.com.smellsliketech.audiohub.core.model.SyncProfileModel
 import br.com.smellsliketech.audiohub.core.model.SyncProfileStatus
 import br.com.smellsliketech.audiohub.core.platform.PlatformAudioInspector
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -159,6 +157,8 @@ object CalibrationStatsPlanner {
 
 /**
  * Executes the real 12-probe acoustic calibration sequence on Android hardware (`TYPE_BUILTIN_MIC` + `AudioTrack`, §6.2).
+ * Uses a continuous full-duplex 20 ms lockstep loop with 400 ms A2DP pre-warm, 2.0 s capture window per probe,
+ * and continuous AudioRecord draining during guard intervals so the mic buffer never overflows and A2DP stays awake.
  * Never stores recorded microphone audio to disk — buffers are zeroed and released immediately upon completion or cancellation.
  */
 class AcousticCalibrationRunner(
@@ -184,18 +184,21 @@ class AcousticCalibrationRunner(
         }
         val micLabel = if (useUnprocessed) "TYPE_BUILTIN_MIC (UNPROCESSED)" else "TYPE_BUILTIN_MIC (MIC)"
 
-        val captureWindowSamples = sampleRate // 1.0 s capture window per probe
+        val chunkFrames = 960 // 20 ms lockstep chunks @ 48 kHz
+        val captureWindowChunks = 100 // 2.0 s capture window per probe (§6.2 step 6)
+        val captureWindowSamples = chunkFrames * captureWindowChunks // 96,000 samples
+
         val minRecBytes = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_FLOAT
-        ).coerceAtLeast(8192)
+        ).coerceAtLeast(chunkFrames * 4 * 4)
 
         val minPlayBytes = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_FLOAT
-        ).coerceAtLeast(8192)
+        ).coerceAtLeast(chunkFrames * 8 * 2)
 
         val record = AudioRecord.Builder()
             .setAudioSource(audioSource)
@@ -206,7 +209,7 @@ class AcousticCalibrationRunner(
                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .build()
             )
-            .setBufferSizeInBytes(minRecBytes * 4)
+            .setBufferSizeInBytes((minRecBytes * 4).coerceAtLeast(chunkFrames * 4 * 8))
             .build()
 
         val track = AudioTrack.Builder()
@@ -223,11 +226,14 @@ class AcousticCalibrationRunner(
                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                     .build()
             )
-            .setBufferSizeInBytes(minPlayBytes * 2)
+            .setBufferSizeInBytes((minPlayBytes * 2).coerceAtLeast(chunkFrames * 8 * 4))
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
         val captureBuf = FloatArray(captureWindowSamples)
+        val discardMicChunk = FloatArray(chunkFrames)
+        val silentStereoChunk = FloatArray(chunkFrames * 2)
+
         try {
             record.setPreferredDevice(builtInMic)
             preferredOutputDeviceId?.let { id ->
@@ -250,11 +256,21 @@ class AcousticCalibrationRunner(
             val expectedRouteGen = inspector.currentRouteGeneration()
             val chirpMono = RustDspNative.generateSafeLogChirp(sampleRate, 80f, 500f, 6000f, probeGainDbfs)
             val chirpStereo = FloatArray(chirpMono.size * 2) { chirpMono[it / 2] }
+            val chirpChunkCount = (chirpMono.size + chunkFrames - 1) / chunkFrames
+
+            // Pre-warm both A2DP AudioTrack and built-in mic AudioRecord for 400 ms (20 chunks of 20 ms)
+            // so Bluetooth wakes up from standby and ADC/AGC stabilizes before Probe #1.
+            repeat(20) {
+                coroutineContext.ensureActive()
+                track.write(silentStereoChunk, 0, silentStereoChunk.size, AudioTrack.WRITE_BLOCKING)
+                drainMicChunk(record, discardMicChunk)
+            }
 
             val collected = mutableListOf<ProbeMeasurementSummary>()
             var validCount = 0
             var extraRetriesUsed = 0
             var attemptIndex = 0
+            val outChunkBuf = FloatArray(chunkFrames * 2)
 
             while (validCount < CalibrationStatsPlanner.TARGET_VALID_PROBES &&
                 attemptIndex < (CalibrationStatsPlanner.TARGET_VALID_PROBES + CalibrationStatsPlanner.MAX_EXTRA_RETRIES)
@@ -262,24 +278,37 @@ class AcousticCalibrationRunner(
                 coroutineContext.ensureActive()
                 attemptIndex++
 
-                val recTs = AudioTimestamp()
-                val recTsValid = record.getTimestamp(recTs, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
-                val capStartUs = if (recTsValid) recTs.nanoTime / 1_000L else System.nanoTime() / 1_000L
+                // Probe starts on the exact lockstep boundary after the mic was freshly drained;
+                // both reference emission and captureBuf[0] share this monotonic stream anchor.
+                val probeStartUs = System.nanoTime() / 1_000L
 
-                val emitStartUs = System.nanoTime() / 1_000L
-                track.write(chirpStereo, 0, chirpStereo.size, AudioTrack.WRITE_BLOCKING)
-
-                var readTotal = 0
-                while (readTotal < captureWindowSamples) {
+                for (c in 0 until captureWindowChunks) {
                     coroutineContext.ensureActive()
-                    val r = record.read(
-                        captureBuf,
-                        readTotal,
-                        captureWindowSamples - readTotal,
-                        AudioRecord.READ_BLOCKING
-                    )
-                    if (r <= 0) break
-                    readTotal += r
+                    if (c < chirpChunkCount) {
+                        val stereoOffset = c * chunkFrames * 2
+                        val available = (chirpStereo.size - stereoOffset).coerceIn(0, outChunkBuf.size)
+                        outChunkBuf.fill(0f)
+                        if (available > 0) {
+                            chirpStereo.copyInto(outChunkBuf, 0, stereoOffset, stereoOffset + available)
+                        }
+                        track.write(outChunkBuf, 0, outChunkBuf.size, AudioTrack.WRITE_BLOCKING)
+                    } else {
+                        track.write(silentStereoChunk, 0, silentStereoChunk.size, AudioTrack.WRITE_BLOCKING)
+                    }
+
+                    val capOffset = c * chunkFrames
+                    var readInChunk = 0
+                    while (readInChunk < chunkFrames) {
+                        coroutineContext.ensureActive()
+                        val r = record.read(
+                            captureBuf,
+                            capOffset + readInChunk,
+                            chunkFrames - readInChunk,
+                            AudioRecord.READ_BLOCKING
+                        )
+                        if (r <= 0) break
+                        readInChunk += r
+                    }
                 }
 
                 val observedGen = inspector.currentRouteGeneration()
@@ -288,8 +317,8 @@ class AcousticCalibrationRunner(
                     reference = chirpMono,
                     capture = captureBuf,
                     sampleRate = sampleRate,
-                    refStartUs = emitStartUs,
-                    capStartUs = capStartUs,
+                    refStartUs = probeStartUs,
+                    capStartUs = probeStartUs,
                     expectedGen = expectedRouteGen,
                     observedGen = observedGen
                 )
@@ -304,19 +333,40 @@ class AcousticCalibrationRunner(
 
                 onProgress(validCount.coerceAtMost(12), validCount, summary)
 
-                // Variable spacing 850–1300 ms per §6.2 step 4
-                val guardDelayMs = 850L + ((attemptIndex * 137L) % 450L)
-                delay(guardDelayMs)
+                // Variable guard spacing 560–840 ms (28–42 chunks of 20 ms) while continuously feeding
+                // silence to A2DP and draining AudioRecord so the capture buffer never overflows!
+                val guardChunks = 28 + ((attemptIndex * 7) % 15)
+                repeat(guardChunks) {
+                    coroutineContext.ensureActive()
+                    track.write(silentStereoChunk, 0, silentStereoChunk.size, AudioTrack.WRITE_BLOCKING)
+                    drainMicChunk(record, discardMicChunk)
+                }
             }
 
             Result.success(micLabel to collected)
         } finally {
-            // Transient privacy guarantee: zero out capture RAM buffer immediately (§11)
+            // Transient privacy guarantee: zero out capture RAM buffers immediately (§11)
             captureBuf.fill(0f)
+            discardMicChunk.fill(0f)
             runCatching { track.stop() }
             runCatching { track.release() }
             runCatching { record.stop() }
             runCatching { record.release() }
+        }
+    }
+
+    private suspend fun drainMicChunk(record: AudioRecord, scratch: FloatArray) {
+        var readInChunk = 0
+        while (readInChunk < scratch.size) {
+            coroutineContext.ensureActive()
+            val r = record.read(
+                scratch,
+                readInChunk,
+                scratch.size - readInChunk,
+                AudioRecord.READ_BLOCKING
+            )
+            if (r <= 0) break
+            readInChunk += r
         }
     }
 

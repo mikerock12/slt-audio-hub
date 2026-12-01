@@ -1,6 +1,8 @@
 package br.com.smellsliketech.audiohub
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import br.com.smellsliketech.audiohub.core.model.BackgroundHubStatus
 import br.com.smellsliketech.audiohub.core.model.ChannelPresetKind
 import br.com.smellsliketech.audiohub.core.model.SyncProfileModel
 import br.com.smellsliketech.audiohub.core.model.TestSignalKind
@@ -57,13 +60,14 @@ import br.com.smellsliketech.audiohub.feature.diagnostics.DiagnosticsScreen
 import br.com.smellsliketech.audiohub.feature.groups.GroupsScreen
 import br.com.smellsliketech.audiohub.feature.motion.MotionSurroundScreen
 import br.com.smellsliketech.audiohub.feature.player.PlayerScreen
+import br.com.smellsliketech.audiohub.feature.soundcheck.SoundCheckScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * All 9 primary navigation destinations specified in §9:
- * Início, Caixas, Sincronia, Canais, Motion, Player, Perfis, Diagnóstico, Configurações.
+ * All 10 primary navigation destinations (9 spec §9 sections + interactive Sound Check & EQ):
+ * Início, Caixas, Sincronia, Canais, Motion, Teste & EQ, Player, Perfis, Diagnóstico, Configurações.
  */
 enum class HubTab(val labelPt: String) {
     HOME("Início"),
@@ -71,6 +75,7 @@ enum class HubTab(val labelPt: String) {
     SYNC("Sincronia"),
     CHANNELS("Canais"),
     MOTION("Motion"),
+    SOUND_CHECK("Teste & EQ"),
     PLAYER("Player"),
     PROFILES("Perfis"),
     DIAGNOSTICS("Diagnóstico"),
@@ -93,6 +98,9 @@ class MainActivity : ComponentActivity() {
                     onLaunchSystemBluetooth = {
                         runCatching { startActivity(PermissionHelper.bluetoothSettingsIntent()) }
                     },
+                    onOpenMediaOutputSwitcher = {
+                        vm.openSystemMediaOutputSwitcher(this)
+                    },
                     onTakePersistableUri = { uri ->
                         runCatching {
                             contentResolver.takePersistableUriPermission(
@@ -114,6 +122,7 @@ fun AudioHubRootApp(
     darkTheme: Boolean,
     reduceMotion: Boolean,
     onLaunchSystemBluetooth: () -> Unit,
+    onOpenMediaOutputSwitcher: () -> Unit,
     onTakePersistableUri: (android.net.Uri) -> Unit
 ) {
     var currentTab by rememberSaveable { mutableStateOf(HubTab.HOME) }
@@ -136,6 +145,8 @@ fun AudioHubRootApp(
     val draftProfile by vm.draftSyncProfile.collectAsState()
     val savedProfiles by vm.savedSyncProfiles.collectAsState()
     val motionConfig by vm.motionConfig.collectAsState()
+    val soundCheckState by vm.soundCheckState.collectAsState()
+    val backgroundStatus by vm.backgroundStatus.collectAsState()
     val bannerMessage by vm.uiBannerMessage.collectAsState()
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
@@ -148,6 +159,20 @@ fun AudioHubRootApp(
         ActivityResultContracts.RequestPermission()
     ) {
         vm.refreshRoutes()
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        vm.toggleBackgroundHub(true)
+    }
+
+    val requestEnableBackgroundHub: (Boolean) -> Unit = { enable ->
+        if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !vm.hasNotificationPermission()) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.toggleBackgroundHub(enable)
+        }
     }
 
     val safPickerLauncher = rememberLauncherForActivityResult(
@@ -165,8 +190,9 @@ fun AudioHubRootApp(
                 title = {
                     Column {
                         Text("SLT Audio Hub", fontWeight = FontWeight.Bold)
+                        val bgTag = if (backgroundStatus.isRunningInBackground) " · 2º Plano ATIVO" else ""
                         Text(
-                            text = "${opState.phase.labelPt} · ${activeGroup?.preferredBackend?.displayNamePt ?: "OEM_SHARED"}",
+                            text = "${opState.phase.labelPt} · ${activeGroup?.preferredBackend?.displayNamePt ?: "OEM_SHARED"}$bgTag",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -216,7 +242,6 @@ fun AudioHubRootApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Force recomposition observation of `speakers`
             val mergedSpeakers = (speakers + vm.combinedSpeakers()).distinctBy { it.id }
 
             when (currentTab) {
@@ -224,14 +249,18 @@ fun AudioHubRootApp(
                     activeSpeakersCount = mergedSpeakers.count { it.isConnected },
                     activeGroup = activeGroup,
                     capabilities = capabilities,
+                    backgroundStatus = backgroundStatus,
                     bannerMessage = bannerMessage,
                     onQuickPartyMode = {
                         vm.selectChannelPreset(ChannelPresetKind.PARTY_MIRROR)
                         vm.playActiveSource()
                     },
+                    onToggleBackgroundHub = requestEnableBackgroundHub,
+                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher,
                     onOpenDiagnostics = { currentTab = HubTab.DIAGNOSTICS },
                     onOpenGroups = { currentTab = HubTab.GROUPS },
                     onOpenSync = { currentTab = HubTab.SYNC },
+                    onOpenSoundCheck = { currentTab = HubTab.SOUND_CHECK },
                     onOpenPlayer = { currentTab = HubTab.PLAYER }
                 )
                 HubTab.GROUPS -> GroupsScreen(
@@ -242,12 +271,15 @@ fun AudioHubRootApp(
                     savedGroups = savedGroups,
                     activeGroup = activeGroup,
                     onToggleSpeakerSelection = vm::toggleSpeakerSelection,
+                    onSelectAllConnectedSpeakers = vm::selectAllConnectedSpeakers,
                     onSelectBackend = vm::selectBackendExplicitly,
                     onAddSimulatedBenchPairForDemo = vm::addVirtualBenchFixturePair,
                     onAddLanReceiverEndpoint = vm::addLanReceiverEndpoint,
                     onSaveAndActivateGroup = vm::saveAndActivateGroup,
                     onActivateExistingGroup = vm::activateExistingGroup,
-                    onOpenBluetoothSettings = onLaunchSystemBluetooth
+                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher,
+                    onOpenBluetoothSettings = onLaunchSystemBluetooth,
+                    onRefreshSpeakers = vm::refreshRoutes
                 )
                 HubTab.SYNC -> CalibrationScreen(
                     activeGroup = activeGroup,
@@ -260,7 +292,7 @@ fun AudioHubRootApp(
                     currentDraftProfile = draftProfile,
                     savedProfiles = savedProfiles,
                     onRequestMicPermission = {
-                        micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     onPreviewProbeTone = { dbfs ->
                         vm.playDiagnosticSignal(TestSignalKind.SAFE_CHIRP_500_6000, dbfs)
@@ -270,7 +302,8 @@ fun AudioHubRootApp(
                     onCancelCalibration = vm::cancelCalibrationImmediately,
                     onApplyAndValidateDraftProfile = vm::applyAndValidateDraftProfile,
                     onSaveDraftProfile = vm::saveDraftSyncProfile,
-                    onAdjustManualTrimMs = vm::adjustDraftManualTrimMs
+                    onAdjustManualTrimMs = vm::adjustDraftManualTrimMs,
+                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher
                 )
                 HubTab.CHANNELS -> ChannelStudioScreen(
                     activeGroup = activeGroup,
@@ -292,16 +325,41 @@ fun AudioHubRootApp(
                     onUpdateConfig = vm::updateMotionConfig,
                     onSelectPreset = vm::selectMotionPreset
                 )
+                HubTab.SOUND_CHECK -> SoundCheckScreen(
+                    activeGroup = activeGroup,
+                    capabilities = capabilities,
+                    isPlayingSoundCheck = soundCheckState.isPlaying,
+                    isolatedPerSpeakerActive = soundCheckState.isolatedPerSpeakerActive,
+                    selectedMixKind = soundCheckState.mixKind,
+                    soloEndpointId = soundCheckState.soloEndpointId,
+                    soundCheckStatusText = soundCheckState.statusDetailPt,
+                    backgroundStatus = backgroundStatus,
+                    onStartSoundCheck = vm::startSoundCheckLoop,
+                    onStopSoundCheck = vm::stopSoundCheckLoop,
+                    onSelectMixKind = vm::selectSoundCheckMix,
+                    onSetSoloEndpoint = vm::setSoundCheckSoloEndpoint,
+                    onToggleSpeakerMute = vm::toggleSpeakerMute,
+                    onUpdateSpeakerGainDb = vm::updateSpeakerGainDb,
+                    onUpdateSpeakerEq = vm::updateSpeakerEq,
+                    onApplySpeakerEqPreset = vm::applySpeakerEqPreset,
+                    onAdjustSpeakerDelayTrimMs = vm::adjustSpeakerDelayTrimMs,
+                    onSaveFineTuning = vm::saveFineTuningToGroup,
+                    onToggleBackgroundHub = requestEnableBackgroundHub,
+                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher
+                )
                 HubTab.PLAYER -> PlayerScreen(
                     activeGroup = activeGroup,
                     operationalPhase = opState.phase,
                     selectedTrackTitle = selectedSaf?.displayTitle,
                     statusMessage = bannerMessage,
+                    backgroundStatus = backgroundStatus,
                     onPickSafAudioFile = { safPickerLauncher.launch(arrayOf("audio/*")) },
                     onPlayLocalOrDemo = vm::playActiveSource,
                     onPausePlayback = vm::pausePlayback,
                     onStopPlayback = vm::stopPlayback,
-                    onUseNativeExternalAppMode = vm::activateExternalAppPassiveMode
+                    onUseNativeExternalAppMode = { requestEnableBackgroundHub(true) },
+                    onToggleBackgroundHub = requestEnableBackgroundHub,
+                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher
                 )
                 HubTab.PROFILES -> ProfilesScreen(
                     profiles = savedProfiles,
@@ -345,11 +403,15 @@ private fun HomeOverviewScreen(
     activeSpeakersCount: Int,
     activeGroup: br.com.smellsliketech.audiohub.core.model.SpeakerGroup?,
     capabilities: br.com.smellsliketech.audiohub.core.model.CapabilitySnapshot,
+    backgroundStatus: BackgroundHubStatus,
     bannerMessage: String,
     onQuickPartyMode: () -> Unit,
+    onToggleBackgroundHub: (Boolean) -> Unit,
+    onOpenMediaOutputSwitcher: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenGroups: () -> Unit,
     onOpenSync: () -> Unit,
+    onOpenSoundCheck: () -> Unit,
     onOpenPlayer: () -> Unit
 ) {
     LazyColumn(
@@ -379,7 +441,7 @@ private fun HomeOverviewScreen(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Resumo da Sessão Real", fontWeight = FontWeight.Bold)
-                    Text("• Saídas Bluetooth/Externas conectadas agora: $activeSpeakersCount")
+                    Text("• Caixas Bluetooth/Externas conectadas agora: $activeSpeakersCount")
                     Text("• Grupo selecionado: ${activeGroup?.name ?: "Nenhum (abra a aba Caixas)"}")
                     Text("• Gate G1 (Mesma música em 2+ caixas): ${if (capabilities.isGateG1Passed) "VERIFIED" else "Aguardando confirmação T1"}")
                     Text("• Gate G2 (Isolamento individual DSP): ${if (capabilities.isGateG2Passed) "VERIFIED" else "Modo compartilhado simples ativo"}")
@@ -389,20 +451,51 @@ private fun HomeOverviewScreen(
 
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Modo 2º Plano (YouTube, Spotify, Deezer)", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = backgroundStatus.statusSummaryPt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Switch(
+                            checked = backgroundStatus.isRunningInBackground,
+                            onCheckedChange = onToggleBackgroundHub
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
+                        Text("Abrir Seletor de Saída / Dual Audio do Sistema")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Ações Rápidas", fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenSoundCheck) {
+                            Text("Teste de Som & Equalizador")
+                        }
                         Button(onClick = onQuickPartyMode) {
-                            Text("Iniciar Modo Festa (Mesma Música)")
+                            Text("Iniciar Modo Festa")
                         }
                         OutlinedButton(onClick = onOpenGroups) {
                             Text("Configurar Caixas")
                         }
-                        OutlinedButton(onClick = onOpenPlayer) {
-                            Text("Abrir Player SAF")
-                        }
                         OutlinedButton(onClick = onOpenSync) {
                             Text("SLT Sync (12 Sinais)")
+                        }
+                        OutlinedButton(onClick = onOpenPlayer) {
+                            Text("Player & 2º Plano")
                         }
                         OutlinedButton(onClick = onOpenDiagnostics) {
                             Text("Diagnóstico P0 (T0–T10)")

@@ -10,7 +10,8 @@
     <!-- Requested exclusively in context for SLT Sync 12-probe acoustic calibration -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Foreground media session playback & optional local LAN SLT Receiver transport -->
+    <!-- Foreground media session playback, global AudioEffect control & optional LAN SLT Receiver -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -47,5 +48,10 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".AudioHubBackgroundService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

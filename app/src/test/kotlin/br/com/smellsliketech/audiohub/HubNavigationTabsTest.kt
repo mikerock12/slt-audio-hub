@@ -5,13 +5,14 @@ import org.junit.Test
 
 class HubNavigationTabsTest {
     @Test
-    fun `all 9 specification sections are exposed in primary navigation`() {
+    fun `all 10 navigation sections including Sound Check and EQ are exposed in primary navigation`() {
         val expected = listOf(
             "Início",
             "Caixas",
             "Sincronia",
             "Canais",
             "Motion",
+            "Teste & EQ",
             "Player",
             "Perfis",
             "Diagnóstico",

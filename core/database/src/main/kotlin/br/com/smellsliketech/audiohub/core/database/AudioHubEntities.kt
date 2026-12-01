@@ -60,7 +60,11 @@ data class GroupMemberEntity(
     val posX: Float,
     val posY: Float,
     val gainDb: Float,
-    val manualDelayTrimUs: Long
+    val manualDelayTrimUs: Long,
+    val muted: Boolean = false,
+    val eqBassDb: Float = 0.0f,
+    val eqMidDb: Float = 0.0f,
+    val eqTrebleDb: Float = 0.0f
 )
 
 @Entity(

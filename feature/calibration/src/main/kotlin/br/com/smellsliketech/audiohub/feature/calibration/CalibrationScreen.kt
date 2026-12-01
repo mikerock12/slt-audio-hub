@@ -58,6 +58,7 @@ fun CalibrationScreen(
     onApplyAndValidateDraftProfile: () -> Unit,
     onSaveDraftProfile: (String) -> Unit,
     onAdjustManualTrimMs: (EndpointId, Float) -> Unit,
+    onOpenMediaOutputSwitcher: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var envName by rememberSaveable { mutableStateOf("Sala de Estar") }
@@ -95,15 +96,18 @@ fun CalibrationScreen(
                             Text("Conceder Permissão de Microfone (RECORD_AUDIO)")
                         }
                     }
-                    Text("Nível digital do estímulo: ${"%.1f".format(probeGainDbfs)} dBFS (limitado abaixo de -6 dBFS)")
+                    Text("Nível digital do estímulo: ${"%.1f".format(probeGainDbfs)} dBFS (padrão -24 dBFS; máximo seguro -6 dBFS)")
                     Slider(
                         value = probeGainDbfs,
                         onValueChange = { probeGainDbfs = it },
-                        valueRange = -36f..-12f
+                        valueRange = -36f..-6f
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { onPreviewProbeTone(probeGainDbfs) }) {
                             Text("Ouvir Prévia Segura")
+                        }
+                        OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
+                            Text("Seletor de Saída / Dual Audio")
                         }
                         OutlinedButton(onClick = { onSimulateSyntheticBenchCalibration(envName) }) {
                             Text("Executar Fixture Sintética (12/12 Host)")
@@ -147,6 +151,13 @@ fun CalibrationScreen(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
+            if (activeGroup != null && activeGroup.members.size >= 2 && !capabilities.isGateG2Passed) {
+                Text(
+                    text = "Dica no modo compartilhado (OEM): ao calibrar uma caixa por vez, abaixe temporariamente o volume físico das outras caixas (sem desconectar o Bluetooth) ou selecione a saída desejada no Seletor de Saída para medir apenas a caixa escolhida. Se o estímulo ficar muito baixo, ajuste o slider acima até -12 ou -8 dBFS.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
             if (activeGroup == null || activeGroup.members.isEmpty()) {
                 Text(
                     text = "Crie ou ative um grupo na aba Caixas antes de iniciar a calibração.",

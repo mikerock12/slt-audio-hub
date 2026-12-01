@@ -3,21 +3,23 @@
 ## 1. Primeiros passos e compartilhamento simples (Modo Festa)
 1. Ligue suas caixas Bluetooth e pareie-as normalmente nas configurações do seu **POCO X7 Pro** (ou outro Android 12+).
 2. Abra o **SLT Audio Hub** e conceda a permissão de **Dispositivos próximos (`BLUETOOTH_CONNECT`)** quando solicitado.
-3. Acesse a aba **Diagnóstico** para verificar quais caixas aparecem conectadas e clique em **Abrir Configurações Bluetooth OEM** para ativar o recurso nativo de **Compartilhamento de Áudio / Dual Audio** da HyperOS, se disponível.
-4. Na aba **Caixas**, crie um grupo com as caixas ativas, execute o **Teste Rápido de Grupo** e confirme que ambas emitem som simultaneamente.
-5. Na aba **Player**, abra um arquivo de música local (MP3/FLAC/WAV/OGG via seletor seguro do Android) ou reproduza no seu app preferido usando o compartilhamento nativo do sistema.
+3. Na aba **Caixas**, todas as caixas conectadas no Bluetooth (A2DP / LE Audio) aparecem agrupadas no topo em **Caixas Conectadas Agora** — inclusive quando uma está como rota ativa e a segunda em standby. Toque em **Abrir Seletor de Saída / Dual Audio (HyperOS/Android)** para marcar ambas as caixas simultaneamente no sistema, clique em **Selecionar Todas Conectadas** e salve o grupo.
+4. Na aba **Player** ou **Início**, toque um arquivo local (SAF) ou ative a chave **Manter Central Ativa em 2º Plano** para abrir **YouTube, Spotify, Deezer** ou qualquer outro player do celular com gerenciamento Bluetooth e EQ/limiter ativos na barra de notificações (sem roubar foco de áudio dos players externos).
 
-> **Botão de Emergência:** em qualquer tela, o botão superior **Parar Áudio / Restaurar** interrompe imediatamente reprodução, sinais de teste e capturas, devolvendo o estado seguro.
+> **Botão de Emergência:** em qualquer tela, o botão superior **Parar Áudio** interrompe imediatamente reprodução, teste de som, sinais de calibração e serviço em segundo plano, devolvendo o estado seguro.
 
 ## 2. Sincronização acústica guiada (SLT Sync — 12 sinais)
 1. Posicione as caixas no ambiente e coloque o celular na **posição principal de escuta**. Mantenha o ambiente silencioso e o aparelho imóvel.
-2. Abra a aba **Sincronia**, selecione o grupo e toque em **Calibrar** na primeira caixa:
-   - O aplicativo verifica se o **microfone embutido do telefone** está ativo (nunca o microfone da caixa Bluetooth).
-   - Use **Prévia de Volume** para confirmar que o sinal suave (`-24 dBFS`) é audível sem incomodar.
-   - Durante o teste, o app emite **12 sinais curtos** (`1/12` até `12/12`), mede a chegada direta, descarta picos com ruído/clipping e calcula a **mediana** e a **confiança**.
-3. Repita para cada caixa do grupo. Ao concluir:
-   - Se o grupo estiver em um modo com controle individual comprovado (`APP_FANOUT` ou `WIFI_RECEIVER`), toque em **Aplicar e Validar Grupo** para atrasar digitalmente as caixas mais rápidas até alinharem com a mais lenta, e salve o perfil com o nome do ambiente (ex.: *Sala de Estar*).
-   - Se o grupo estiver em `OEM_SHARED` (onde o sistema duplica o mesmo sinal sem controle individual por APK), o perfil é salvo honestamente como **Somente Medido (`MEASURED_ONLY`)**, exibindo a diferença em milissegundos e a distância equivalente (~34,3 cm por ms) para auxiliar no posicionamento físico.
+2. Abra a aba **Sincronia**, selecione o grupo e toque em **Calibrar (12x)** em cada caixa:
+   - O motor executa um fluxo **full-duplex contínuo de 48 kHz** com pré-aquecimento A2DP (`400 ms`), janela de captura de `2,0 s` por estímulo (suportando latências Bluetooth SBC acima de `850 ms` sem overflow de microfone) e filtro passa-faixa `420–6800 Hz` em Rust para rejeitar ruído grave de ambiente.
+   - Use **Ouvir Prévia Segura** para confirmar que o sinal (`-24 dBFS` padrão, ajustável até `-6 dBFS`) está claramente audível.
+   - No modo compartilhado OEM com 2+ caixas, abaixe temporariamente o volume físico das outras caixas (sem desconectar o Bluetooth) ao medir cada caixa individualmente.
+
+## 3. Teste de Som & Equalizador Individual (Aba `Teste & EQ`)
+1. Após configurar caixas, sincronia, canais e motion, abra a aba **Teste & EQ**.
+2. Toque em **Tocar Música de Teste (Loop)** para ouvir a faixa procedural de banda completa (**baixo, bateria, guitarra base à esquerda e guitarra solo à direita em estéreo**), ou alterne entre *Só Bateria & Baixo*, *Só Guitarras Estéreo* e *Verificação L / R*.
+3. Use os botões **Ouvir Todas**, **Solo (Só esta caixa)** e **Mutar** para comparar cada caixa, ajuste o **Volume individual** (`-24` a `+6 dB`), faça o ajuste fino de sincronia (`±0,5 / ±1,0 ms`) e regule o **Equalizador individual de 3 bandas (Graves 110 Hz, Médios 1,1 kHz, Agudos 5,5 kHz)** ou presets rápidos.
+4. Toque em **Salvar Ajustes Finos e EQ no Grupo** e ative **Manter Central Ativa em 2º Plano** para usar YouTube, Spotify ou Deezer com a configuração pronta.
 
 ## 3. SLT Channel Studio (Atribuição de Canais)
 Disponível quando o grupo possui isolamento físico verificado (`G2`):
