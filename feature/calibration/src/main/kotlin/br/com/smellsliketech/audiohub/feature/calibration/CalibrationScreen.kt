@@ -107,7 +107,7 @@ fun CalibrationScreen(
                             Text("Ouvir Prévia Segura")
                         }
                         OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                            Text("Seletor de Saída / Dual Audio")
+                            Text("Seletor de Saída (troca de rota)")
                         }
                         OutlinedButton(onClick = { onSimulateSyntheticBenchCalibration(envName) }) {
                             Text("Executar Fixture Sintética (12/12 Host)")

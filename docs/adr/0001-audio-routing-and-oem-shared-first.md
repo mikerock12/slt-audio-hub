@@ -16,6 +16,7 @@ No Android público (sem assinatura de plataforma ou root), `AudioTrack.setPrefe
 2. Consultar sempre a rota efetiva via `AudioRouting.getRoutedDevice()` (API 31–35) e `AudioRouting.getRoutedDevices()` (API 36+), complementando com `AudioDeviceCallback`.
 3. Backends sem isolamento real retornam `BackendResult.Unsupported` explícito em `EndpointControl`.
 4. Para adicionar caixas à sessão nativa, usar `MediaRouter2.RoutingController.selectRoute()` somente com rotas presentes em `selectableRoutes`; `MediaRouter2.transferTo()` é exclusivo de transferência/solo, pois move a mídia e remove a rota anterior. Seleção é assíncrona: `REQUESTED` não equivale a `VERIFIED`, e a confirmação depende de `ControllerCallback.onControllerUpdated` e da rota reportada.
+5. Complementar a inspeção com `BluetoothA2dp.isA2dpPlaying(device)` por dispositivo. Compartilhamento interno da HyperOS pode transmitir sem expor ambas as rotas no `MediaRouter2`; esse estado reportado melhora o diagnóstico, mas não equivale a confirmação acústica `VERIFIED`. O seletor de mídia de rota única não deve ser rotulado como Dual Audio.
 
 ## Consequências
 - O MVP de ouvir a mesma música em duas ou mais caixas (`G1`) nunca fica bloqueado pelas restrições de `G2`–`G4`.

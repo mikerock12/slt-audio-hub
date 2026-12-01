@@ -1,6 +1,7 @@
 package br.com.smellsliketech.audiohub.core.platform
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,6 +37,35 @@ class SharedRouteSelectionPlannerTest {
         )
 
         assertTrue(routesToAdd.isEmpty())
+    }
+
+    @Test
+    fun `A2DP streaming is active even when MediaRouter exposes only another route`() {
+        assertTrue(
+            SharedRouteSelectionPlanner.hasActiveOutput(
+                hasAudioOutput = false,
+                isSelectedMediaRoute = false,
+                isA2dpStreaming = true
+            )
+        )
+    }
+
+    @Test
+    fun `connected without streaming or selected route is not reported as active`() {
+        assertTrue(
+            SharedRouteSelectionPlanner.hasActiveOutput(
+                hasAudioOutput = false,
+                isSelectedMediaRoute = true,
+                isA2dpStreaming = false
+            )
+        )
+        assertFalse(
+            SharedRouteSelectionPlanner.hasActiveOutput(
+                hasAudioOutput = false,
+                isSelectedMediaRoute = false,
+                isA2dpStreaming = false
+            )
+        )
     }
 
     @Test
