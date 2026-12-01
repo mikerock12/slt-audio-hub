@@ -25,5 +25,6 @@ Este documento orienta a execução presencial dos testes físicos no **POCO X7 
 | **T8** | Execute `Prova T8 (Microfone simultâneo)` | O app confirma `TYPE_BUILTIN_MIC` sem derrubar A2DP para modo chamada mono (`SCO`/`HFP`). |
 | **T9** | Se possuir receptores LE Audio / Auracast compatíveis, teste conexão em `LE_SHARED` | Recepção física confirmada e capacidades específicas registradas. |
 | **T10** | Deixe tocando com tela apagada e Wi‑Fi 2,4/5 GHz ativo por 30–60 min | Sem crash/ANR; exportar relatório JSON/Markdown com contagem de underruns, bateria e status térmico. |
+| **T11 (0.3.0)** | Conecte 2 caixas A2DP (`AG-04` + `SP600`) -> aba *Caixas* -> verifique ambas listadas no topo -> abra *Seletor de Saída / Dual Audio* -> salve grupo -> execute `SLT Sync (12x)` em cada caixa -> abra *Teste & EQ* (baixo/bateria/guitarra estéreo, mute/solo, EQ Graves/Médios/Agudos) -> ative *Modo 2º Plano* e abra Spotify/YouTube/Deezer | Ambas as caixas aparecem conectadas, `SLT Sync` conclui 12/12 válidos sem overflow, `Teste & EQ` responde em tempo real e o serviço permanece ativo em 2º plano sem pausar players externos. |
 
 Ao finalizar, toque em **Exportar Relatório de Diagnóstico (Redigido)** e anexe o arquivo gerado em `docs/qa/` para atualizar os gates físicos de `NOT_TESTED` para `PASS` ou `BLOCKED` com evidência real.

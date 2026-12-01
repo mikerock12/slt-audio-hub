@@ -9,14 +9,15 @@ pub mod sync;
 
 #[cfg(test)]
 mod tests {
-    use crate::biquad::{CrossoverMode, LinkwitzRileyCrossover, LookaheadLimiter};
+    use crate::biquad::{CrossoverMode, LinkwitzRileyCrossover, LookaheadLimiter, ThreeBandEq};
     use crate::delay::{AdaptiveDriftResampler, FractionalDelayLine};
     use crate::fft::{normalized_xcorr_direct, normalized_xcorr_fft};
     use crate::matrix::{ChannelMatrix, SmoothedMatrixProcessor, SpeakerRole};
     use crate::motion::{MotionMode, MotionParams, MotionPreset, MotionSurroundProcessor};
     use crate::pipeline::FanoutDspEngine;
     use crate::probe::{
-        generate_log_chirp, generate_procedural_stereo_demo, DEFAULT_SAFE_PROBE_DBFS,
+        generate_band_soundcheck_loop, generate_log_chirp, generate_procedural_stereo_demo,
+        SoundCheckMixMode, DEFAULT_SAFE_PROBE_DBFS,
     };
     use crate::sync::{
         build_delay_plan, estimate_probe, robust_estimate, validate_group, ProbeLimits,
@@ -385,5 +386,146 @@ mod tests {
             engine.process_master_block(&full_src[..1024], &mut slices);
         }
         assert_eq!(engine.timeline_frames(), 512);
+    }
+
+    #[test]
+    fn estimate_probe_recovers_high_bluetooth_latency_with_strong_low_freq_room_rumble() {
+        let sr = 48_000u32;
+        let chirp = generate_log_chirp(sr, 80.0, 500.0, 6_000.0, DEFAULT_SAFE_PROBE_DBFS);
+
+        // Simulate POCO X7 Pro + SP600 real scenario: 868.8 ms latency inside a 2.0 s window
+        // plus strong 60 Hz & 120 Hz room HVAC rumble that is louder than the chirp itself.
+        let mut capture = vec![0.0f32; (sr as usize) * 2];
+        let delay_samples = ((0.8688 * sr as f64).round()) as usize;
+        for (i, sample) in capture.iter_mut().enumerate() {
+            let t = (i as f32) / (sr as f32);
+            let hvac_rumble = 0.14 * (2.0 * std::f32::consts::PI * 60.0 * t).sin()
+                + 0.08 * (2.0 * std::f32::consts::PI * 120.0 * t).sin();
+            *sample = hvac_rumble;
+        }
+        for (i, &c) in chirp.iter().enumerate() {
+            capture[delay_samples + i] += 0.35 * c; // Attenuated room pickup
+        }
+
+        let mapping = TimeMapping {
+            sample_rate: sr,
+            reference_start_monotonic_us: 5_000_000,
+            capture_start_monotonic_us: 5_000_000,
+            expected_route_generation: 2,
+            observed_route_generation: 2,
+        };
+        let res = estimate_probe(&chirp, &capture, mapping, ProbeLimits::default())
+            .expect("868.8 ms probe with rumble must succeed");
+        assert!(
+            res.valid,
+            "probe with low-freq rumble must be valid: {res:?}"
+        );
+        assert!(
+            (res.latency_us - 868_800).abs() <= 200,
+            "expected ~868800 us, got {} us",
+            res.latency_us
+        );
+    }
+
+    #[test]
+    fn three_band_eq_shapes_bass_mid_treble_and_engine_mutes_smoothly() {
+        let sr = 48_000u32;
+        let mut eq = ThreeBandEq::new(sr);
+
+        // Unity 0 dB must pass signal unchanged
+        let mut unity_buf = vec![0.25f32, -0.35f32, 0.15f32, 0.45f32];
+        let orig = unity_buf.clone();
+        eq.process_interleaved(&mut unity_buf);
+        for (a, b) in unity_buf.iter().zip(orig.iter()) {
+            assert!((a - b).abs() < 1e-6);
+        }
+
+        // Measure 80 Hz bass boost (+9 dB) vs flat
+        let make_sine = |freq_hz: f32| -> Vec<f32> {
+            let frames = 4800usize;
+            let mut buf = Vec::with_capacity(frames * 2);
+            for f in 0..frames {
+                let s =
+                    0.2 * (2.0 * std::f32::consts::PI * freq_hz * (f as f32) / (sr as f32)).sin();
+                buf.push(s);
+                buf.push(s);
+            }
+            buf
+        };
+        let rms = |buf: &[f32]| -> f32 {
+            let skip = buf.len() / 2;
+            let e: f64 = buf[skip..].iter().map(|&x| (x as f64) * (x as f64)).sum();
+            (e / ((buf.len() - skip) as f64)).sqrt() as f32
+        };
+
+        let bass_in = make_sine(75.0);
+        let mut bass_boosted = bass_in.clone();
+        eq.set_gains_db(9.0, 0.0, 0.0);
+        eq.process_interleaved(&mut bass_boosted);
+        assert!(rms(&bass_boosted) > rms(&bass_in) * 1.8);
+
+        let treble_in = make_sine(8_000.0);
+        let mut treble_cut = treble_in.clone();
+        eq.set_gains_db(0.0, 0.0, -9.0);
+        eq.process_interleaved(&mut treble_cut);
+        assert!(rms(&treble_cut) < rms(&treble_in) * 0.65);
+
+        // Verify per-endpoint smooth mute + 3-band EQ inside FanoutDspEngine
+        let mut engine = FanoutDspEngine::new(sr, 2, 512);
+        engine.set_endpoint_eq_and_mute(0, true, 0.0, 0.0, 0.0, 0.0); // Muted speaker A
+        engine.set_endpoint_eq_and_mute(1, false, 0.0, 6.0, 0.0, 3.0); // Active boosted speaker B
+        let src = make_sine(440.0);
+        let mut out_a = vec![0.0f32; 1024];
+        let mut out_b = vec![0.0f32; 1024];
+        for chunk in src.chunks(1024).take(4) {
+            if chunk.len() == 1024 {
+                engine.load_and_process_master(chunk);
+                engine.render_endpoint_from_loaded(0, &mut out_a);
+                engine.render_endpoint_from_loaded(1, &mut out_b);
+            }
+        }
+        // After > 30 ms ramp, muted speaker A must be near silence while B plays cleanly
+        assert!(
+            rms(&out_a) < 1e-3,
+            "muted speaker A should be silent: {}",
+            rms(&out_a)
+        );
+        assert!(
+            rms(&out_b) > 0.05,
+            "active speaker B should play cleanly: {}",
+            rms(&out_b)
+        );
+    }
+
+    #[test]
+    fn procedural_band_soundcheck_loop_has_stereo_width_and_stays_below_clipping() {
+        let sr = 48_000u32;
+        for mode in [
+            SoundCheckMixMode::FullBand,
+            SoundCheckMixMode::DrumsAndBass,
+            SoundCheckMixMode::StereoGuitars,
+            SoundCheckMixMode::LeftRightVerify,
+        ] {
+            let loop_buf = generate_band_soundcheck_loop(sr, 1, -12.0, mode);
+            assert!(loop_buf.len() >= 100_000);
+            let mut max_abs = 0.0f32;
+            let mut diff_energy = 0.0f64;
+            for f in 0..(loop_buf.len() / 2) {
+                let l = loop_buf[2 * f];
+                let r = loop_buf[2 * f + 1];
+                assert!(l.is_finite() && r.is_finite());
+                max_abs = max_abs.max(l.abs()).max(r.abs());
+                let d = (l - r) as f64;
+                diff_energy += d * d;
+            }
+            assert!(
+                max_abs > 0.02 && max_abs <= 0.96,
+                "mode={mode:?} max_abs={max_abs}"
+            );
+            assert!(
+                diff_energy > 1e-3,
+                "mode={mode:?} must contain real stereo separation"
+            );
+        }
     }
 }

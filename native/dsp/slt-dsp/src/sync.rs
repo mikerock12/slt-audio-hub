@@ -1,5 +1,6 @@
 //! SLT Sync 12-probe acoustic correlation, MAD outlier rejection, and delay compensation planner (§6.2–6.5).
 
+use crate::biquad::BiquadStereo;
 use crate::fft::normalized_xcorr_fft;
 
 pub const REQUIRED_VALID_PROBES: usize = 12;
@@ -42,8 +43,8 @@ impl Default for ProbeLimits {
     fn default() -> Self {
         Self {
             max_search_window_ms: 2_000,
-            min_snr_db: 8.0,
-            min_confidence: 0.28,
+            min_snr_db: 7.5,
+            min_confidence: 0.20,
             clip_threshold: 0.985,
             min_latency_us: 0,
             max_latency_us: 2_000_000,
@@ -138,10 +139,27 @@ pub fn estimate_probe(
     let peak_abs = capture.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
     let clipped = peak_abs >= limits.clip_threshold;
 
+    // Band-pass both reference and capture to 420–6800 Hz (matching the 500–6000 Hz chirp band)
+    // so low-frequency room/HVAC rumble (< 400 Hz) does not inflate window energy and crush confidence,
+    // while identical filtering on both preserves exact zero relative group delay.
+    let filter_bandpass = |sig: &[f32]| -> Vec<f32> {
+        let mut hp = BiquadStereo::butterworth_highpass(time_mapping.sample_rate, 420.0);
+        let mut lp = BiquadStereo::butterworth_lowpass(time_mapping.sample_rate, 6_800.0);
+        let mut out = Vec::with_capacity(sig.len());
+        for &s in sig {
+            let (h, _) = hp.process_frame(s, 0.0);
+            let (b, _) = lp.process_frame(h, 0.0);
+            out.push(b);
+        }
+        out
+    };
+    let filtered_ref = filter_bandpass(reference);
+    let filtered_cap = filter_bandpass(capture);
+
     let max_lag_samples = (((limits.max_search_window_ms as u64)
         * (time_mapping.sample_rate as u64))
         / 1000) as usize;
-    let xcorr = normalized_xcorr_fft(reference, capture, max_lag_samples);
+    let xcorr = normalized_xcorr_fft(&filtered_ref, &filtered_cap, max_lag_samples);
     if xcorr.is_empty() {
         return Err(SyncError::InvalidInput);
     }

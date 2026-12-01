@@ -112,7 +112,7 @@ interface AudioHubDao {
         CapabilityEvidenceEntity::class,
         DiagnosticEventEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class AudioHubDatabase : RoomDatabase() {
@@ -128,6 +128,16 @@ abstract class AudioHubDatabase : RoomDatabase() {
             }
         }
 
+        /** Explicit forward migration 2 -> 3 adding per-speaker mute and 3-band EQ (Graves/Médios/Agudos). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE group_members ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE group_members ADD COLUMN eqBassDb REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE group_members ADD COLUMN eqMidDb REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE group_members ADD COLUMN eqTrebleDb REAL NOT NULL DEFAULT 0.0")
+            }
+        }
+
         @Volatile
         private var instance: AudioHubDatabase? = null
 
@@ -138,7 +148,7 @@ abstract class AudioHubDatabase : RoomDatabase() {
                     AudioHubDatabase::class.java,
                     "slt_audio_hub.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }
@@ -152,11 +162,14 @@ class UserPreferencesStore(private val context: Context) {
     private val keyReduceMotion = booleanPreferencesKey("reduce_motion")
     private val keyLanguageTag = stringPreferencesKey("language_tag")
     private val keyOnboardingDone = booleanPreferencesKey("onboarding_done")
+    private val keyBackgroundHubEnabled = booleanPreferencesKey("background_hub_enabled")
 
     val darkThemeFlow: Flow<Boolean> = context.sltPreferences.data.map { it[keyDarkTheme] ?: true }
     val reduceMotionFlow: Flow<Boolean> = context.sltPreferences.data.map { it[keyReduceMotion] ?: false }
     val languageTagFlow: Flow<String> = context.sltPreferences.data.map { it[keyLanguageTag] ?: "pt-BR" }
     val onboardingDoneFlow: Flow<Boolean> = context.sltPreferences.data.map { it[keyOnboardingDone] ?: false }
+    val backgroundHubEnabledFlow: Flow<Boolean> =
+        context.sltPreferences.data.map { it[keyBackgroundHubEnabled] ?: false }
 
     suspend fun setDarkTheme(enabled: Boolean) {
         context.sltPreferences.edit { it[keyDarkTheme] = enabled }
@@ -168,6 +181,10 @@ class UserPreferencesStore(private val context: Context) {
 
     suspend fun setOnboardingDone(done: Boolean) {
         context.sltPreferences.edit { it[keyOnboardingDone] = done }
+    }
+
+    suspend fun setBackgroundHubEnabled(enabled: Boolean) {
+        context.sltPreferences.edit { it[keyBackgroundHubEnabled] = enabled }
     }
 }
 
