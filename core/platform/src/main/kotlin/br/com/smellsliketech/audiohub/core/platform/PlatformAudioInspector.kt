@@ -313,34 +313,56 @@ class PlatformAudioInspector(private val context: Context) {
     }
 
     /**
-     * Attempts to add all connected external Bluetooth routes simultaneously via
-     * `MediaRouter2.systemController.selectRoute(route)` if the ROM exposes multi-selectable routes.
-     * Returns `true` if multi-route selection was accepted or >= 2 routes are already active.
+     * Adds routes to the current system media session without removing the active route.
+     * `REQUESTED` only means that the asynchronous request was sent; confirmation arrives
+     * through `ControllerCallback.onControllerUpdated`.
      */
-    fun trySelectAllConnectedRoutesSimultaneously(): Boolean {
-        val router = mediaRouter2 ?: return false
-        val sysCtrl = runCatching { router.systemController }.getOrNull() ?: return false
-        val selectedIds = sysCtrl.selectedRoutes.map { it.id }.toSet()
-        val activeExternal = sysCtrl.selectedRoutes.count { isExternalBluetoothOrSpeakerRoute(it) }
-        if (activeExternal >= 2) return true
+    fun requestSharedPlayback(endpointIds: Set<EndpointId>): SharedRouteSelectionStatus {
+        if (endpointIds.isEmpty()) return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
+        val router = mediaRouter2 ?: return SharedRouteSelectionStatus.ROUTER_UNAVAILABLE
 
-        val selectableExternal = sysCtrl.selectableRoutes.filter {
-            isExternalBluetoothOrSpeakerRoute(it) && it.id !in selectedIds
+        val targetRoutes = endpointIds.map { endpointId ->
+            mediaRouteByEndpoint[endpointId] ?: run {
+                val speaker = _speakers.value.firstOrNull { it.id == endpointId }
+                    ?: return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
+                val targetKey = SpeakerNameSanitizer.canonicalKey(speaker.aliasName)
+                collectExternalMediaRoutes().first.firstOrNull {
+                    SpeakerNameSanitizer.canonicalKey(it.name?.toString()) == targetKey
+                } ?: return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
+            }
         }
-        if (selectableExternal.isEmpty()) return false
+        val targetRouteIds = targetRoutes.map { it.id }
+        val sysCtrl = runCatching { router.systemController }.getOrNull()
+            ?: return SharedRouteSelectionStatus.ROUTER_UNAVAILABLE
+        val selectedIds = sysCtrl.selectedRoutes.map { it.id }.toSet()
+        if (targetRouteIds.all { it in selectedIds }) {
+            return SharedRouteSelectionStatus.ALREADY_SELECTED
+        }
 
-        var addedAny = false
-        for (route in selectableExternal) {
-            val ok = runCatching {
+        val selectableById = sysCtrl.selectableRoutes.associateBy { it.id }
+        val routeIdsToSelect = SharedRouteSelectionPlanner.routeIdsToSelect(
+            targetRouteIds = targetRouteIds,
+            selectedRouteIds = selectedIds,
+            selectableRouteIds = selectableById.keys
+        )
+        if (routeIdsToSelect.isEmpty()) return SharedRouteSelectionStatus.NOT_SELECTABLE
+
+        var requestedAny = false
+        var failedAny = false
+        for (routeId in routeIdsToSelect) {
+            val route = selectableById.getValue(routeId)
+            val requested = runCatching {
                 sysCtrl.selectRoute(route)
                 true
             }.getOrDefault(false)
-            if (ok) addedAny = true
+            requestedAny = requestedAny || requested
+            failedAny = failedAny || !requested
         }
-        if (addedAny) {
-            bumpRouteGenerationAndRefresh("MediaRouter2:selectRoute")
+        return when {
+            requestedAny -> SharedRouteSelectionStatus.REQUESTED
+            failedAny -> SharedRouteSelectionStatus.REQUEST_FAILED
+            else -> SharedRouteSelectionStatus.NOT_SELECTABLE
         }
-        return addedAny
     }
 
     /**
@@ -589,7 +611,7 @@ class PlatformAudioInspector(private val context: Context) {
                 }
                 val statusLabel = when {
                     isActiveRoute -> "Conectada · Rota Ativa"
-                    isConnectedProfileOrRoute -> "Conectada no Bluetooth (Standby — toque em Ativar Som ou Dual Audio)"
+                    isConnectedProfileOrRoute -> "Conectada no Bluetooth (Standby — adicione à Saída Dupla sem trocar a rota atual)"
                     else -> "Salva (Desconectada)"
                 }
                 val id = stableLocalId(cleanName, rawAddr, matchingAudioOut?.id ?: 0)
@@ -660,7 +682,7 @@ class PlatformAudioInspector(private val context: Context) {
                 connectionStatusLabelPt = if (isActiveRoute) {
                     "Conectada · Rota Ativa"
                 } else {
-                    "Conectada no Bluetooth (Standby — toque em Ativar Som ou Dual Audio)"
+                    "Conectada no Bluetooth (Standby — adicione à Saída Dupla sem trocar a rota atual)"
                 }
             )
         }

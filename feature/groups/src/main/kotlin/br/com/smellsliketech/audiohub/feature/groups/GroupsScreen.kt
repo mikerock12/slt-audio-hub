@@ -50,7 +50,7 @@ fun GroupsScreen(
     onRequestBtPermission: () -> Unit,
     onToggleSpeakerSelection: (EndpointId) -> Unit,
     onSelectAllConnectedSpeakers: () -> Unit,
-    onActivateSingleSpeakerRoute: (EndpointId) -> Unit,
+    onAddSpeakerToSharedPlayback: (EndpointId) -> Unit,
     onTryDualAudioMultiRoute: () -> Unit,
     onSelectBackend: (BackendKind) -> Unit,
     onAddSimulatedBenchPairForDemo: () -> Unit,
@@ -126,7 +126,7 @@ fun GroupsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "As ${connectedSpeakers.size} caixas estão conectadas, mas o Android/HyperOS está mantendo 1 rota ativa por vez. No POCO X7 Pro: toque em 'Ativar Saída Dupla' ou abra Configurações Bluetooth -> seta '>' na caixa -> 'Compartilhar áudio / Áudio duplo' (ou no ícone de saída do player da Central de Controle HyperOS).",
+                            text = "As ${connectedSpeakers.size} caixas estão conectadas, mas o Android/HyperOS ainda não confirmou todas na mesma sessão. Toque em 'Ativar Saída Dupla' para adicionar as rotas sem substituir a caixa atual. Se a ROM não aceitar, abra Configurações Bluetooth -> seta '>' em cada caixa -> 'Compartilhar áudio'.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,8 +170,8 @@ fun GroupsScreen(
                                 speaker = spk,
                                 checked = spk.id in selectedSpeakerIds,
                                 onToggle = { onToggleSpeakerSelection(spk.id) },
-                                onActivateRouteHere = if (!spk.isActiveOutputRoute) {
-                                    { onActivateSingleSpeakerRoute(spk.id) }
+                                onAddRouteToSharedSession = if (!spk.isActiveOutputRoute) {
+                                    { onAddSpeakerToSharedPlayback(spk.id) }
                                 } else {
                                     null
                                 }
@@ -330,7 +330,7 @@ private fun SpeakerSelectionRow(
     speaker: SpeakerDevice,
     checked: Boolean,
     onToggle: () -> Unit,
-    onActivateRouteHere: (() -> Unit)? = null
+    onAddRouteToSharedSession: (() -> Unit)? = null
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -355,9 +355,9 @@ private fun SpeakerSelectionRow(
                 }
             )
         }
-        if (onActivateRouteHere != null) {
-            OutlinedButton(onClick = onActivateRouteHere) {
-                Text("Ativar Som")
+        if (onAddRouteToSharedSession != null) {
+            OutlinedButton(onClick = onAddRouteToSharedSession) {
+                Text("Adicionar à Saída")
             }
         }
     }
