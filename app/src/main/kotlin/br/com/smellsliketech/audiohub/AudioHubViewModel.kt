@@ -1,6 +1,7 @@
 package br.com.smellsliketech.audiohub
 
 import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
@@ -12,6 +13,8 @@ import br.com.smellsliketech.audiohub.audio.backend.network.WifiReceiverBackend
 import br.com.smellsliketech.audiohub.audio.engine.EndpointControl
 import br.com.smellsliketech.audiohub.audio.engine.OperationalStateMachine
 import br.com.smellsliketech.audiohub.audio.engine.PlaybackBackend
+import br.com.smellsliketech.audiohub.audio.engine.SoundCheckAudioEngine
+import br.com.smellsliketech.audiohub.audio.engine.SoundCheckEngineState
 import br.com.smellsliketech.audiohub.core.database.AudioHubDatabase
 import br.com.smellsliketech.audiohub.core.database.DiagnosticEventEntity
 import br.com.smellsliketech.audiohub.core.database.DiagnosticReportExporter
@@ -24,6 +27,7 @@ import br.com.smellsliketech.audiohub.core.database.VersionedDiagnosticExport
 import br.com.smellsliketech.audiohub.core.model.BackendKind
 import br.com.smellsliketech.audiohub.core.model.BackendResult
 import br.com.smellsliketech.audiohub.core.model.BackendSelectionPolicy
+import br.com.smellsliketech.audiohub.core.model.BackgroundHubStatus
 import br.com.smellsliketech.audiohub.core.model.BenchExperimentId
 import br.com.smellsliketech.audiohub.core.model.BenchExperimentRecord
 import br.com.smellsliketech.audiohub.core.model.CapabilityKey
@@ -31,6 +35,7 @@ import br.com.smellsliketech.audiohub.core.model.CapabilityState
 import br.com.smellsliketech.audiohub.core.model.ChannelMatrixModel
 import br.com.smellsliketech.audiohub.core.model.ChannelPresetKind
 import br.com.smellsliketech.audiohub.core.model.EndpointId
+import br.com.smellsliketech.audiohub.core.model.EqPresetKind
 import br.com.smellsliketech.audiohub.core.model.GroupMemberConfig
 import br.com.smellsliketech.audiohub.core.model.MotionConfig
 import br.com.smellsliketech.audiohub.core.model.MotionPresetModel
@@ -39,6 +44,7 @@ import br.com.smellsliketech.audiohub.core.model.ProbeMeasurementSummary
 import br.com.smellsliketech.audiohub.core.model.ProbeSpec
 import br.com.smellsliketech.audiohub.core.model.QaVerdict
 import br.com.smellsliketech.audiohub.core.model.RedactionPolicy
+import br.com.smellsliketech.audiohub.core.model.SoundCheckMixKind
 import br.com.smellsliketech.audiohub.core.model.SourceSpec
 import br.com.smellsliketech.audiohub.core.model.SpeakerDevice
 import br.com.smellsliketech.audiohub.core.model.SpeakerGroup
@@ -69,7 +75,14 @@ import java.util.UUID
 class AudioHubViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    val inspector = PlatformAudioInspector(appContext)
+
+    init {
+        AudioHubServiceCoordinator.ensureInitialized(appContext)
+    }
+
+    val inspector: PlatformAudioInspector = AudioHubServiceCoordinator.inspector
+    val backgroundStatus: StateFlow<BackgroundHubStatus> = AudioHubServiceCoordinator.backgroundStatus
+
     private val database = AudioHubDatabase.getInstance(appContext)
     private val dao = database.dao()
     val prefs = UserPreferencesStore(appContext)
@@ -81,6 +94,9 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     private val leSharedBackend = LeSharedBackend(inspector, oemSharedBackend)
     private val wifiReceiverBackend = WifiReceiverBackend()
     private val calibrationRunner = AcousticCalibrationRunner(inspector)
+    private val soundCheckEngine = SoundCheckAudioEngine(inspector)
+
+    val soundCheckState: StateFlow<SoundCheckEngineState> = soundCheckEngine.state
 
     private val jsonCodec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -126,7 +142,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     private val _motionConfig = MutableStateFlow(MotionConfig())
     val motionConfig: StateFlow<MotionConfig> = _motionConfig.asStateFlow()
 
-    private val _uiBannerMessage = MutableStateFlow("Pronto. Conecte duas ou mais caixas Bluetooth ou use o Diagnóstico P0.")
+    private val _uiBannerMessage =
+        MutableStateFlow("Pronto. Conecte suas caixas Bluetooth e toque em Caixas ou Teste & EQ.")
     val uiBannerMessage: StateFlow<String> = _uiBannerMessage.asStateFlow()
 
     private val speakerCalibrationAccumulator =
@@ -137,18 +154,23 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         .map { rows ->
             rows.mapNotNull { entity ->
                 runCatching {
-                    val endpoints = jsonCodec.decodeFromString<List<br.com.smellsliketech.audiohub.core.model.EndpointCalibrationRecord>>(
-                        entity.measuredEndpointsJson
-                    )
+                    val endpoints =
+                        jsonCodec.decodeFromString<List<br.com.smellsliketech.audiohub.core.model.EndpointCalibrationRecord>>(
+                            entity.measuredEndpointsJson
+                        )
                     SyncProfileModel(
                         profileId = entity.profileId,
                         environmentName = entity.environmentName,
                         groupId = entity.groupId,
-                        backendKind = runCatching { BackendKind.valueOf(entity.backendKind) }.getOrDefault(BackendKind.OEM_SHARED),
+                        backendKind = runCatching { BackendKind.valueOf(entity.backendKind) }.getOrDefault(
+                            BackendKind.OEM_SHARED
+                        ),
                         sampleRateHz = entity.sampleRateHz,
                         microphoneTypeLabel = entity.microphoneType,
                         routeGenerationAtCapture = entity.routeGenerationAtCapture,
-                        status = runCatching { SyncProfileStatus.valueOf(entity.status) }.getOrDefault(SyncProfileStatus.MEASURED_ONLY),
+                        status = runCatching { SyncProfileStatus.valueOf(entity.status) }.getOrDefault(
+                            SyncProfileStatus.MEASURED_ONLY
+                        ),
                         endpoints = endpoints,
                         createdAtEpochMs = entity.createdAtEpochMs
                     )
@@ -159,12 +181,28 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
 
     init {
         inspector.startObserving()
+        // Auto-preselect connected speakers initially when user hasn't picked a set yet
+        viewModelScope.launch {
+            inspector.speakers.collect { list ->
+                val connectedIds = list.filter { it.isConnected }.map { it.id }.toSet()
+                if (_selectedSpeakerIds.value.isEmpty() && connectedIds.isNotEmpty()) {
+                    _selectedSpeakerIds.value = connectedIds
+                    _selectedBackend.value = BackendSelectionPolicy.recommendBackend(
+                        members = list.filter { it.id in connectedIds },
+                        capabilities = inspector.capabilities.value,
+                        needsIndividualDsp = false
+                    )
+                }
+            }
+        }
         // Monitor thermal severity per §11: automatically suspend optional Motion Surround under severe thermal stress
         viewModelScope.launch {
             inspector.thermalStatus.collect { status ->
                 if (status >= PowerManager.THERMAL_STATUS_SEVERE && _motionConfig.value.enabled) {
                     _motionConfig.value = _motionConfig.value.copy(enabled = false)
-                    _uiBannerMessage.value = "Proteção térmica ativa: Motion Surround suspenso temporariamente sob aquecimento severo."
+                    soundCheckEngine.updateMotionLive(_motionConfig.value)
+                    _uiBannerMessage.value =
+                        "Proteção térmica ativa: Motion Surround suspenso temporariamente sob aquecimento severo."
                 }
             }
         }
@@ -176,19 +214,29 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                             endpointId = EndpointId(m.speakerId),
                             displayName = m.displayName,
                             orderIndex = m.orderIndex,
-                            role = runCatching { SpeakerRoleModel.valueOf(m.role) }.getOrDefault(SpeakerRoleModel.STEREO_MIRROR),
+                            role = runCatching { SpeakerRoleModel.valueOf(m.role) }.getOrDefault(
+                                SpeakerRoleModel.STEREO_MIRROR
+                            ),
                             posXNormalized = m.posX,
                             posYNormalized = m.posY,
                             trimGainDb = m.gainDb,
-                            manualDelayTrimUs = m.manualDelayTrimUs
+                            manualDelayTrimUs = m.manualDelayTrimUs,
+                            muted = m.muted,
+                            eqBassDb = m.eqBassDb,
+                            eqMidDb = m.eqMidDb,
+                            eqTrebleDb = m.eqTrebleDb
                         )
                     }
                     SpeakerGroup(
                         groupId = g.groupId,
                         name = g.groupName,
-                        preferredBackend = runCatching { BackendKind.valueOf(g.preferredBackend) }.getOrDefault(BackendKind.OEM_SHARED),
+                        preferredBackend = runCatching { BackendKind.valueOf(g.preferredBackend) }.getOrDefault(
+                            BackendKind.OEM_SHARED
+                        ),
                         members = members,
-                        channelPreset = runCatching { ChannelPresetKind.valueOf(g.channelPreset) }.getOrDefault(ChannelPresetKind.PARTY_MIRROR),
+                        channelPreset = runCatching { ChannelPresetKind.valueOf(g.channelPreset) }.getOrDefault(
+                            ChannelPresetKind.PARTY_MIRROR
+                        ),
                         activeSyncProfileId = g.activeSyncProfileId,
                         createdAtEpochMs = g.createdAtEpochMs
                     )
@@ -196,6 +244,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                 _savedGroups.value = hydrated
                 if (_activeGroup.value == null && hydrated.isNotEmpty()) {
                     _activeGroup.value = hydrated.first()
+                    AudioHubServiceCoordinator.updateActiveGroup(hydrated.first())
                 }
             }
         }
@@ -206,10 +255,37 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
 
     fun hasBluetoothPermission(): Boolean = PermissionHelper.hasBluetoothConnect(appContext)
     fun hasMicPermission(): Boolean = PermissionHelper.hasRecordAudio(appContext)
+    fun hasNotificationPermission(): Boolean = PermissionHelper.hasPostNotifications(appContext)
 
     fun refreshRoutes() {
         inspector.refreshSnapshot("Atualizacao manual UI")
-        _uiBannerMessage.value = "Rotas de áudio e Bluetooth atualizadas."
+        val count = inspector.speakers.value.count { it.isConnected }
+        _uiBannerMessage.value = "Rotas atualizadas: $count caixa(s) Bluetooth conectada(s) detectada(s)."
+    }
+
+    fun openSystemMediaOutputSwitcher(uiContext: Context) {
+        val opened = inspector.openSystemMediaOutputSwitcher(uiContext)
+        _uiBannerMessage.value = if (opened) {
+            "Seletor de Saída / Dual Audio aberto. Marque suas caixas conectadas para reprodução simultânea."
+        } else {
+            "Abra as Configurações Bluetooth da HyperOS para ativar o compartilhamento de áudio."
+        }
+    }
+
+    fun selectAllConnectedSpeakers() {
+        val connected = combinedSpeakers().filter { it.isConnected }
+        if (connected.isEmpty()) {
+            _uiBannerMessage.value = "Nenhuma caixa conectada no momento."
+            return
+        }
+        _selectedSpeakerIds.value = connected.map { it.id }.toSet()
+        _selectedBackend.value = BackendSelectionPolicy.recommendBackend(
+            members = connected,
+            capabilities = inspector.capabilities.value,
+            needsIndividualDsp = false
+        )
+        _uiBannerMessage.value =
+            "${connected.size} caixa(s) conectada(s) selecionada(s): ${connected.joinToString(", ") { it.aliasName }}."
     }
 
     fun toggleSpeakerSelection(id: EndpointId) {
@@ -267,7 +343,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         )
         _extraEndpoints.value = (_extraEndpoints.value + listOf(a, b)).distinctBy { it.id }
         _selectedSpeakerIds.value = setOf(a.id, b.id)
-        _uiBannerMessage.value = "Par de simulação virtual carregado (marcado como SIMULAÇÃO — nunca certifica hardware físico)."
+        _uiBannerMessage.value =
+            "Par de simulação virtual carregado (marcado como SIMULAÇÃO — nunca certifica hardware físico)."
     }
 
     fun saveAndActivateGroup(name: String) {
@@ -275,16 +352,24 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         val chosen = _selectedSpeakerIds.value.mapNotNull { all[it] }
         if (chosen.isEmpty()) return
 
+        val existingById = _activeGroup.value?.members?.associateBy { it.endpointId }.orEmpty()
         val groupId = "grp-${UUID.randomUUID().toString().take(8)}"
         val members = chosen.mapIndexed { idx, spk ->
+            val prev = existingById[spk.id]
             val x = if (chosen.size == 1) 0.5f else (0.2f + (0.6f * idx / (chosen.size - 1).coerceAtLeast(1)))
             GroupMemberConfig(
                 endpointId = spk.id,
                 displayName = spk.aliasName,
                 orderIndex = idx,
-                role = SpeakerRoleModel.STEREO_MIRROR,
-                posXNormalized = x,
-                posYNormalized = 0.28f
+                role = prev?.role ?: SpeakerRoleModel.STEREO_MIRROR,
+                posXNormalized = prev?.posXNormalized ?: x,
+                posYNormalized = prev?.posYNormalized ?: 0.28f,
+                trimGainDb = prev?.trimGainDb ?: 0.0f,
+                manualDelayTrimUs = prev?.manualDelayTrimUs ?: 0L,
+                muted = prev?.muted ?: false,
+                eqBassDb = prev?.eqBassDb ?: 0.0f,
+                eqMidDb = prev?.eqMidDb ?: 0.0f,
+                eqTrebleDb = prev?.eqTrebleDb ?: 0.0f
             )
         }
         val group = SpeakerGroup(
@@ -296,15 +381,23 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         )
         _activeGroup.value = group
         speakerCalibrationAccumulator.clear()
+        AudioHubServiceCoordinator.updateActiveGroup(group)
+        soundCheckEngine.updateGroupLive(group)
 
+        persistGroupToRoom(group, chosen)
+    }
+
+    private fun persistGroupToRoom(group: SpeakerGroup, speakersOverride: List<SpeakerDevice>? = null) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val spkEntities = chosen.map { spk ->
+            val allById = combinedSpeakers().associateBy { it.id }
+            val spkEntities = group.members.map { m ->
+                val spk = speakersOverride?.firstOrNull { it.id == m.endpointId } ?: allById[m.endpointId]
                 SpeakerEntity(
-                    speakerId = spk.id.value,
-                    aliasName = spk.aliasName,
-                    transport = spk.transport.name,
-                    redactedAddress = spk.redactedAddress,
+                    speakerId = m.endpointId.value,
+                    aliasName = m.displayName,
+                    transport = (spk?.transport ?: TransportKind.BLUETOOTH_A2DP).name,
+                    redactedAddress = spk?.redactedAddress ?: "N/D",
                     capabilitiesJson = "{}",
                     lastSeenEpochMs = now
                 )
@@ -314,10 +407,10 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                 groupName = group.name,
                 preferredBackend = group.preferredBackend.name,
                 channelPreset = group.channelPreset.name,
-                activeSyncProfileId = null,
+                activeSyncProfileId = group.activeSyncProfileId,
                 createdAtEpochMs = group.createdAtEpochMs
             )
-            val memEntities = members.map { m ->
+            val memEntities = group.members.map { m ->
                 GroupMemberEntity(
                     groupId = group.groupId,
                     speakerId = m.endpointId.value,
@@ -327,21 +420,162 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                     posX = m.posXNormalized,
                     posY = m.posYNormalized,
                     gainDb = m.trimGainDb,
-                    manualDelayTrimUs = m.manualDelayTrimUs
+                    manualDelayTrimUs = m.manualDelayTrimUs,
+                    muted = m.muted,
+                    eqBassDb = m.eqBassDb,
+                    eqMidDb = m.eqMidDb,
+                    eqTrebleDb = m.eqTrebleDb
                 )
             }
             dao.saveGroupAtomically(spkEntities, grpEntity, memEntities)
-            stateMachine.transition(OperationalPhase.GROUP_READY, "Grupo '${group.name}' salvo e ativo.", group.preferredBackend, group)
-            _uiBannerMessage.value = "Grupo '${group.name}' ativado (${members.size} saída(s), ${group.preferredBackend.displayNamePt})."
+            stateMachine.transition(
+                OperationalPhase.GROUP_READY,
+                "Grupo '${group.name}' salvo e ativo.",
+                group.preferredBackend,
+                group
+            )
+            _uiBannerMessage.value =
+                "Grupo '${group.name}' salvo (${group.members.size} caixa(s), ${group.preferredBackend.displayNamePt})."
         }
     }
 
     fun activateExistingGroup(group: SpeakerGroup) {
         _activeGroup.value = group
         _selectedBackend.value = group.preferredBackend
+        AudioHubServiceCoordinator.updateActiveGroup(group)
+        soundCheckEngine.updateGroupLive(group)
         viewModelScope.launch {
-            stateMachine.transition(OperationalPhase.GROUP_READY, "Grupo '${group.name}' ativado.", group.preferredBackend, group)
+            stateMachine.transition(
+                OperationalPhase.GROUP_READY,
+                "Grupo '${group.name}' ativado.",
+                group.preferredBackend,
+                group
+            )
             _uiBannerMessage.value = "Grupo '${group.name}' carregado."
+        }
+    }
+
+    // --- Sound Check & Per-Speaker 3-Band Equalizer Controls ---
+
+    fun startSoundCheckLoop() {
+        viewModelScope.launch {
+            pausePlayback()
+            val group = _activeGroup.value
+            soundCheckEngine.startLoop(
+                group = group,
+                motion = _motionConfig.value,
+                mixKind = soundCheckState.value.mixKind
+            )
+            stateMachine.transition(
+                OperationalPhase.PLAYING,
+                "Teste de som multicanal ativo (baixo, bateria, guitarra e estéreo)."
+            )
+            _uiBannerMessage.value = "Teste de som ativo em loop contínuo. Ajuste volume, mute e EQ em tempo real."
+        }
+    }
+
+    fun stopSoundCheckLoop() {
+        soundCheckEngine.stop()
+        viewModelScope.launch {
+            stateMachine.transition(OperationalPhase.GROUP_READY, "Teste de som encerrado.")
+        }
+    }
+
+    fun selectSoundCheckMix(mix: SoundCheckMixKind) {
+        soundCheckEngine.updateMix(mix)
+    }
+
+    fun setSoundCheckSoloEndpoint(endpointId: EndpointId?) {
+        soundCheckEngine.setSoloEndpoint(endpointId)
+        val label = if (endpointId == null) {
+            "Ouvindo todas as caixas do grupo."
+        } else {
+            val name = _activeGroup.value?.members?.firstOrNull { it.endpointId == endpointId }?.displayName ?: "Caixa"
+            "Modo Solo ativo: ouvindo/comparando '$name'."
+        }
+        _uiBannerMessage.value = label
+    }
+
+    fun toggleSpeakerMute(endpointId: EndpointId) {
+        updateActiveGroupMember(endpointId) { it.copy(muted = !it.muted) }
+    }
+
+    fun updateSpeakerGainDb(endpointId: EndpointId, gainDb: Float) {
+        updateActiveGroupMember(endpointId) { it.copy(trimGainDb = gainDb.coerceIn(-24f, 6f)) }
+    }
+
+    fun updateSpeakerEq(endpointId: EndpointId, bassDb: Float, midDb: Float, trebleDb: Float) {
+        updateActiveGroupMember(endpointId) {
+            it.copy(
+                eqBassDb = bassDb.coerceIn(-12f, 12f),
+                eqMidDb = midDb.coerceIn(-12f, 12f),
+                eqTrebleDb = trebleDb.coerceIn(-12f, 12f)
+            )
+        }
+    }
+
+    fun applySpeakerEqPreset(endpointId: EndpointId, preset: EqPresetKind) {
+        updateSpeakerEq(endpointId, preset.bassDb, preset.midDb, preset.trebleDb)
+    }
+
+    fun adjustSpeakerDelayTrimMs(endpointId: EndpointId, deltaMs: Float) {
+        val deltaUs = (deltaMs * 1000f).toLong()
+        updateActiveGroupMember(endpointId) {
+            it.copy(manualDelayTrimUs = (it.manualDelayTrimUs + deltaUs).coerceIn(0L, 2_000_000L))
+        }
+        adjustDraftManualTrimMs(endpointId, deltaMs)
+    }
+
+    fun saveFineTuningToGroup() {
+        val group = _activeGroup.value ?: return
+        AudioHubServiceCoordinator.updateActiveGroup(group)
+        persistGroupToRoom(group)
+        _uiBannerMessage.value = "Ajustes finos (volume, mute, EQ 3 bandas e sincronia) salvos no grupo '${group.name}'."
+    }
+
+    private fun updateActiveGroupMember(
+        endpointId: EndpointId,
+        transform: (GroupMemberConfig) -> GroupMemberConfig
+    ) {
+        val group = _activeGroup.value ?: return
+        val next = group.copy(
+            members = group.members.map { if (it.endpointId == endpointId) transform(it) else it }
+        )
+        _activeGroup.value = next
+        soundCheckEngine.updateGroupLive(next)
+        AudioHubServiceCoordinator.updateActiveGroup(next)
+        pushMatricesToBackend(next)
+    }
+
+    // --- Persistent Background Hub Mode (YouTube, Spotify, Deezer, Any Player) ---
+
+    fun toggleBackgroundHub(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setBackgroundHubEnabled(enabled)
+        }
+        if (enabled) {
+            // Stop internal playback/soundcheck so we never fight Spotify/YouTube for AudioFocus
+            soundCheckEngine.stop()
+            viewModelScope.launch {
+                oemSharedBackend.pause()
+                appSingleBackend.pause()
+            }
+            AudioHubServiceCoordinator.startBackgroundHub(appContext, _activeGroup.value)
+            viewModelScope.launch {
+                stateMachine.transition(
+                    OperationalPhase.PLAYING,
+                    "Central ativa em 2º plano para YouTube, Spotify, Deezer e outros players.",
+                    _activeGroup.value?.preferredBackend ?: BackendKind.OEM_SHARED
+                )
+            }
+            _uiBannerMessage.value =
+                "Central ativa em 2º plano! Agora pode abrir YouTube, Spotify ou Deezer — o SLT Audio Hub permanecerá ativo na barra de notificações."
+        } else {
+            AudioHubServiceCoordinator.stopBackgroundHub(appContext)
+            viewModelScope.launch {
+                stateMachine.transition(OperationalPhase.GROUP_READY, "Modo 2º plano desativado.")
+            }
+            _uiBannerMessage.value = "Central em 2º plano encerrada."
         }
     }
 
@@ -350,8 +584,10 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         _uiBannerMessage.value = "Arquivo selecionado via SAF: $title"
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun playActiveSource() {
         viewModelScope.launch {
+            soundCheckEngine.stop()
             val group = _activeGroup.value
             val backend = backendFor(group?.preferredBackend ?: BackendKind.OEM_SHARED)
             if (group != null) {
@@ -371,10 +607,25 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             val src: SourceSpec = _selectedSafUri.value
-                ?: SourceSpec.ProceduralTestTone(TestSignalKind.PROCEDURAL_STEREO_DEMO, durationMs = 15_000, gainDbfs = -16f)
+                ?: SourceSpec.ProceduralTestTone(
+                    TestSignalKind.PROCEDURAL_STEREO_DEMO,
+                    durationMs = 15_000,
+                    gainDbfs = -16f
+                )
             when (val res = backend.start(src)) {
                 BackendResult.Ok -> {
-                    stateMachine.transition(OperationalPhase.PLAYING, "Reproduzindo em ${backend.kind.displayNamePt}", backend.kind, group)
+                    // Attach our EQ/limiter DynamicsProcessing to local ExoPlayer audio session if active
+                    val sessionId = (backend as? NativePlaybackBackend)?.getExoPlayerOrNull()?.audioSessionId ?: 0
+                    if (sessionId > 0) {
+                        AudioHubServiceCoordinator.updateActiveGroup(group)
+                        AudioHubServiceCoordinator.externalEffects.attachToAudioSession(sessionId, "SLT Player Local")
+                    }
+                    stateMachine.transition(
+                        OperationalPhase.PLAYING,
+                        "Reproduzindo em ${backend.kind.displayNamePt}",
+                        backend.kind,
+                        group
+                    )
                     _uiBannerMessage.value = "Reproduzindo fonte única em ${backend.kind.displayNamePt}."
                 }
                 is BackendResult.Error -> _uiBannerMessage.value = res.messagePt
@@ -385,6 +636,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun pausePlayback() {
+        soundCheckEngine.stop()
         viewModelScope.launch {
             activeBackendInstance().pause()
             stateMachine.transition(OperationalPhase.PAUSED, "Reprodução pausada.")
@@ -393,6 +645,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun stopPlayback() {
+        soundCheckEngine.stop()
         viewModelScope.launch {
             activeBackendInstance().stop()
             stateMachine.transition(OperationalPhase.GROUP_READY, "Reprodução encerrada.")
@@ -401,32 +654,28 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun activateExternalAppPassiveMode() {
-        viewModelScope.launch {
-            oemSharedBackend.start(SourceSpec.SystemNativeExternalApp())
-            stateMachine.transition(
-                OperationalPhase.PLAYING,
-                "Modo nativo ativo: o sistema Android/HyperOS distribui o áudio do app externo.",
-                BackendKind.OEM_SHARED
-            )
-            _uiBannerMessage.value = "Modo passivo OEM_SHARED pronto: abra seu player externo (Spotify/YouTube) com o Dual Audio ativo."
-        }
+        toggleBackgroundHub(true)
     }
 
     fun emergencyStopAllAudio() {
         calibrationJob?.cancel()
         _isCalibrating.value = false
+        soundCheckEngine.stop()
+        AudioHubServiceCoordinator.stopBackgroundHub(appContext)
         viewModelScope.launch {
             oemSharedBackend.stop()
             appSingleBackend.stop()
             appFanoutBackend.stop()
             leSharedBackend.stop()
             wifiReceiverBackend.stop()
-            stateMachine.emergencyStopAndReset("Parada de emergência acionada: áudio e sondas interrompidos.")
-            _uiBannerMessage.value = "Parada de emergência concluída: todos os fluxos de áudio e calibração foram interrompidos."
+            stateMachine.emergencyStopAndReset("Parada de emergência acionada: áudio, 2º plano e sondas interrompidos.")
+            _uiBannerMessage.value =
+                "Parada de emergência concluída: áudio, teste de som, calibração e serviço em 2º plano interrompidos."
         }
     }
 
     fun playDiagnosticSignal(kind: TestSignalKind, gainDbfs: Float = -20f) {
+        soundCheckEngine.stop()
         viewModelScope.launch {
             oemSharedBackend.start(SourceSpec.ProceduralTestTone(kind, durationMs = 4_000, gainDbfs = gainDbfs))
             _uiBannerMessage.value = "Emitindo sinal seguro: ${kind.labelPt}"
@@ -452,8 +701,11 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     fun updateExperimentVerdict(id: BenchExperimentId, verdict: QaVerdict) {
         val now = System.currentTimeMillis()
         _experiments.value = _experiments.value.map {
-            if (it.experiment == id) it.copy(verdict = verdict, notes = "Atualizado manualmente em bancada", updatedAtEpochMs = now)
-            else it
+            if (it.experiment == id) it.copy(
+                verdict = verdict,
+                notes = "Atualizado manualmente em bancada",
+                updatedAtEpochMs = now
+            ) else it
         }
         if (id == BenchExperimentId.T1 && verdict == QaVerdict.PASS) {
             val count = (_activeGroup.value?.members?.size ?: 2).coerceAtLeast(2)
@@ -529,7 +781,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                 val summary = CalibrationStatsPlanner.summarizeProbes(events)
                 speakerCalibrationAccumulator[member.endpointId] = member.displayName to summary
                 rebuildDraftProfile(group, micLabel)
-                _uiBannerMessage.value = "Caixa '${member.displayName}' medida: ${summary.acceptedCount}/12 válidos (mediana ${"%.1f".format(summary.medianUs / 1000.0)} ms)."
+                _uiBannerMessage.value =
+                    "Caixa '${member.displayName}' medida: ${summary.acceptedCount}/12 válidos (mediana ${"%.1f".format(summary.medianUs / 1000.0)} ms)."
             }.onFailure { err ->
                 _uiBannerMessage.value = "Calibração interrompida: ${err.message}"
             }
@@ -586,7 +839,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     fun applyAndValidateDraftProfile() {
         val draft = _draftSyncProfile.value ?: return
         if (!inspector.capabilities.value.canApplyPerEndpointDelay) {
-            _uiBannerMessage.value = "Controle individual de delay não suportado neste modo; perfil permanece MEASURED_ONLY."
+            _uiBannerMessage.value =
+                "Controle individual de delay não suportado neste modo; perfil permanece MEASURED_ONLY."
             return
         }
         viewModelScope.launch {
@@ -595,7 +849,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                 ctrl.setDelay(ep.endpointId, ep.totalTargetDelayUs)
             }
             _draftSyncProfile.value = draft.copy(status = SyncProfileStatus.APPLIED_UNVERIFIED)
-            _uiBannerMessage.value = "Compensações de atraso aplicadas suavemente. Execute revalidação acústica com o grupo ativo para obter selo SYNC_VERIFIED."
+            _uiBannerMessage.value =
+                "Compensações de atraso aplicadas suavemente. Execute revalidação acústica com o grupo ativo para obter selo SYNC_VERIFIED."
         }
     }
 
@@ -605,7 +860,6 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         ) ?: return
         _draftSyncProfile.value = draft
         viewModelScope.launch {
-            // Ensure parent group exists in Room if saving from a virtual fixture
             val group = _activeGroup.value
             if (group != null) {
                 dao.upsertGroup(
@@ -671,6 +925,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         }
         val next = group.copy(channelPreset = preset, members = updatedMembers)
         _activeGroup.value = next
+        soundCheckEngine.updateGroupLive(next)
+        AudioHubServiceCoordinator.updateActiveGroup(next)
         pushMatricesToBackend(next)
     }
 
@@ -681,6 +937,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
             members = group.members.map { if (it.endpointId == endpointId) it.copy(role = role) else it }
         )
         _activeGroup.value = next
+        soundCheckEngine.updateGroupLive(next)
+        AudioHubServiceCoordinator.updateActiveGroup(next)
         pushMatricesToBackend(next)
     }
 
@@ -703,6 +961,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
 
     fun updateMotionConfig(next: MotionConfig) {
         _motionConfig.value = next
+        soundCheckEngine.updateMotionLive(next)
         viewModelScope.launch {
             activeEndpointControl()?.configureMotion(next)
         }
@@ -731,7 +990,11 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
                 }
                 ctrl.setMatrix(
                     m.endpointId,
-                    ChannelMatrixModel(gainDb = m.trimGainDb, crossoverHz = 95f, crossoverModeOrdinal = xoverMode)
+                    ChannelMatrixModel(
+                        gainDb = if (m.muted) -48f else m.trimGainDb,
+                        crossoverHz = 95f,
+                        crossoverModeOrdinal = xoverMode
+                    )
                 )
             }
         }
@@ -773,7 +1036,11 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
-        inspector.stopObserving()
+        soundCheckEngine.release()
+        // Keep AudioHubServiceCoordinator.inspector alive if the user enabled background mode!
+        if (!AudioHubServiceCoordinator.backgroundStatus.value.isRunningInBackground) {
+            inspector.stopObserving()
+        }
         super.onCleared()
     }
 }

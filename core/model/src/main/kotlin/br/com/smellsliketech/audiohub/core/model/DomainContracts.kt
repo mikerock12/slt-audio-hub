@@ -62,6 +62,41 @@ data class ChannelMatrixModel(
 )
 
 @Serializable
+enum class EqPresetKind(
+    val labelPt: String,
+    val bassDb: Float,
+    val midDb: Float,
+    val trebleDb: Float
+) {
+    FLAT("Flat (Neutro)", 0.0f, 0.0f, 0.0f),
+    BASS_PUNCH("+Graves (Punch)", 5.5f, 0.0f, 1.0f),
+    VOCAL_GUITAR_MID("+Médios (Voz/Guitarra)", -1.0f, 4.5f, 1.5f),
+    TREBLE_DETAIL("+Agudos (Brilho)", 0.5f, 0.5f, 5.5f),
+    LIVE_STAGE_V("Palco Vivo (V-Shape)", 4.5f, -1.5f, 4.0f)
+}
+
+@Serializable
+enum class SoundCheckMixKind(val labelPt: String, val rustOrdinal: Int) {
+    FULL_BAND("Banda Completa (Baixo + Bateria + Guitarra Estéreo)", 0),
+    DRUMS_AND_BASS("Só Bateria & Baixo (Graves e Sincronia)", 1),
+    STEREO_GUITARS("Só Guitarras Estéreo (Médios / Agudos L-R)", 2),
+    LEFT_RIGHT_VERIFY("Verificação L / R Alternada", 3)
+}
+
+@Serializable
+data class BackgroundHubStatus(
+    val isRunningInBackground: Boolean = false,
+    val externalAppsModeEnabled: Boolean = false,
+    val bypassExternalEffects: Boolean = false,
+    val connectedBluetoothCount: Int = 0,
+    val activeOutputRouteCount: Int = 0,
+    val activeExternalPlayersCount: Int = 0,
+    val attachedEffectSessionsCount: Int = 0,
+    val attachedPackages: List<String> = emptyList(),
+    val statusSummaryPt: String = "Central em 2º plano desativada."
+)
+
+@Serializable
 data class SpeakerDevice(
     val id: EndpointId,
     val aliasName: String,
@@ -71,7 +106,12 @@ data class SpeakerDevice(
     val isConnected: Boolean,
     val isActiveOutputRoute: Boolean,
     val androidAudioDeviceId: Int? = null,
-    val reportedCodec: String = "Desconhecido"
+    val reportedCodec: String = "Desconhecido",
+    val connectionStatusLabelPt: String = when {
+        isActiveOutputRoute -> "Conectada · Rota Ativa"
+        isConnected -> "Conectada no Bluetooth (Standby — ative Saída Dupla)"
+        else -> "Salva (Desconectada)"
+    }
 )
 
 @Serializable
@@ -83,7 +123,11 @@ data class GroupMemberConfig(
     val posXNormalized: Float = 0.5f,
     val posYNormalized: Float = 0.3f,
     val trimGainDb: Float = 0.0f,
-    val manualDelayTrimUs: Long = 0L
+    val manualDelayTrimUs: Long = 0L,
+    val muted: Boolean = false,
+    val eqBassDb: Float = 0.0f,
+    val eqMidDb: Float = 0.0f,
+    val eqTrebleDb: Float = 0.0f
 )
 
 @Serializable

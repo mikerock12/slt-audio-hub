@@ -146,6 +146,14 @@ object RustDspNative {
     ): FloatArray
 
     @JvmStatic
+    external fun nativeGenerateBandSoundCheck(
+        sampleRate: Int,
+        bars: Int,
+        gainDbfs: Float,
+        mixModeOrdinal: Int
+    ): FloatArray
+
+    @JvmStatic
     external fun nativeEstimateProbe(
         reference: FloatArray,
         capture: FloatArray,
@@ -197,6 +205,30 @@ object RustDspNative {
     ): Boolean
 
     @JvmStatic
+    external fun nativeSetEndpointEqAndMute(
+        handle: Long,
+        endpointIndex: Int,
+        muted: Boolean,
+        gainDb: Float,
+        bassDb: Float,
+        midDb: Float,
+        trebleDb: Float
+    ): Boolean
+
+    @JvmStatic
+    external fun nativeLoadMasterBlock(
+        handle: Long,
+        masterIn: FloatArray
+    ): FloatArray
+
+    @JvmStatic
+    external fun nativeRenderEndpointBlock(
+        handle: Long,
+        endpointIndex: Int,
+        endpointOut: FloatArray
+    ): Boolean
+
+    @JvmStatic
     external fun nativeProcessTwoEndpoints(
         handle: Long,
         masterIn: FloatArray,
@@ -245,5 +277,19 @@ object RustDspNative {
             out[2 * f + 1] = (0.35f * amp * sin(2.0 * PI * 329.63 * t)).toFloat()
         }
         return out
+    }
+
+    fun generateBandSoundCheck(
+        sampleRate: Int = 48_000,
+        bars: Int = 4,
+        gainDbfs: Float = -14f,
+        mixModeOrdinal: Int = 0
+    ): FloatArray {
+        if (isNativeLoaded) {
+            return nativeGenerateBandSoundCheck(sampleRate, bars, gainDbfs, mixModeOrdinal)
+        }
+        // Pure JVM fallback for host unit tests
+        val durationMs = (bars.coerceIn(1, 8) * 2143)
+        return generateProceduralStereoDemo(sampleRate, durationMs, gainDbfs)
     }
 }

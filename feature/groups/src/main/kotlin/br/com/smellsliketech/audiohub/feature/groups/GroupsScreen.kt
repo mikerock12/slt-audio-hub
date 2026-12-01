@@ -12,8 +12,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,16 +47,25 @@ fun GroupsScreen(
     savedGroups: List<SpeakerGroup>,
     activeGroup: SpeakerGroup?,
     onToggleSpeakerSelection: (EndpointId) -> Unit,
+    onSelectAllConnectedSpeakers: () -> Unit,
     onSelectBackend: (BackendKind) -> Unit,
     onAddSimulatedBenchPairForDemo: () -> Unit,
     onAddLanReceiverEndpoint: (String) -> Unit,
     onSaveAndActivateGroup: (String) -> Unit,
     onActivateExistingGroup: (SpeakerGroup) -> Unit,
+    onOpenMediaOutputSwitcher: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
+    onRefreshSpeakers: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var groupName by rememberSaveable { mutableStateOf("Sala Principal") }
+    var groupName by rememberSaveable { mutableStateOf(activeGroup?.name ?: "Sala Principal") }
     var lanReceiverLabel by rememberSaveable { mutableStateOf("SLT Receiver Secundário (LAN)") }
+    var showOfflineSaved by rememberSaveable { mutableStateOf(false) }
+
+    val connectedSpeakers = discoveredSpeakers.filter { it.isConnected }
+    val offlineSpeakers = discoveredSpeakers.filter { !it.isConnected }
+    val activeMemberIds = activeGroup?.members?.map { it.endpointId }?.toSet().orEmpty()
+    val hasUnincludedConnected = connectedSpeakers.any { it.id !in activeMemberIds }
 
     LazyColumn(
         modifier = modifier
@@ -70,53 +81,119 @@ fun GroupsScreen(
                 modifier = Modifier.semantics { heading() }
             )
             Text(
-                text = "Prioridade P0/P1: tocar a mesma música simultaneamente em 2+ caixas via OEM_SHARED sem exigir isolamento individual como pré-requisito.",
+                text = "Todas as caixas conectadas no Bluetooth (A2DP / LE Audio) aparecem no topo, inclusive quando uma está como rota ativa e outra em standby aguardando Saída Dupla.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
+        if (connectedSpeakers.size >= 2 && connectedSpeakers.any { !it.isActiveOutputRoute }) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${connectedSpeakers.size} Caixas Conectadas no Bluetooth — Ative a Saída Dupla",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "O Bluetooth conectou suas caixas, mas o Android/HyperOS está enviando áudio para apenas uma rota ativa no momento. Toque abaixo para abrir o Seletor de Mídia do sistema e marcar ambas as caixas simultaneamente.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = onOpenMediaOutputSwitcher) {
+                            Text("Abrir Seletor de Saída / Dual Audio (HyperOS/Android)")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1. Selecionar Destinos para o Grupo", fontWeight = FontWeight.SemiBold)
-                    if (discoveredSpeakers.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "Nenhuma caixa Bluetooth ativa detectada. Conecte suas caixas nas configurações do Android ou adicione um SLT Receiver LAN.",
+                            text = "1. Caixas Conectadas Agora (${connectedSpeakers.size})",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        OutlinedButton(onClick = onRefreshSpeakers) {
+                            Text("Atualizar")
+                        }
+                    }
+
+                    if (connectedSpeakers.isEmpty()) {
+                        Text(
+                            text = "Nenhuma caixa Bluetooth conectada agora. Conecte suas caixas no Bluetooth do celular ou adicione um SLT Receiver LAN.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     } else {
-                        discoveredSpeakers.forEach { spk ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Checkbox(
-                                    checked = spk.id in selectedSpeakerIds,
-                                    onCheckedChange = { onToggleSpeakerSelection(spk.id) }
+                        connectedSpeakers.forEach { spk ->
+                            SpeakerSelectionRow(
+                                speaker = spk,
+                                checked = spk.id in selectedSpeakerIds,
+                                onToggle = { onToggleSpeakerSelection(spk.id) }
+                            )
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onSelectAllConnectedSpeakers) {
+                                Text(
+                                    if (hasUnincludedConnected) {
+                                        "Selecionar Todas Conectadas (${connectedSpeakers.size})"
+                                    } else {
+                                        "Marcar Todas Conectadas (${connectedSpeakers.size})"
+                                    }
                                 )
-                                Column {
-                                    Text("${spk.aliasName} (${spk.transport.name})", fontWeight = FontWeight.Medium)
-                                    Text(
-                                        "ID redigido: ${spk.redactedAddress} · Conectada: ${if (spk.isConnected) "Sim" else "Não"}",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
+                            }
+                            OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
+                                Text("Seletor de Saída / Dual Audio")
                             }
                         }
                     }
 
+                    HorizontalDivider()
+
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onOpenBluetoothSettings) {
-                            Text("Abrir Bluetooth do Sistema")
+                            Text("Configurações Bluetooth")
                         }
                         OutlinedButton(onClick = { onAddLanReceiverEndpoint(lanReceiverLabel) }) {
                             Text("+ Adicionar SLT Receiver (LAN)")
                         }
                         OutlinedButton(onClick = onAddSimulatedBenchPairForDemo) {
-                            Text("+ Carregar Fixture Virtual (Simulação Host)")
+                            Text("+ Fixture Virtual (Simulação)")
                         }
                     }
+
+                    if (offlineSpeakers.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showOfflineSaved = !showOfflineSaved },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                if (showOfflineSaved) {
+                                    "Ocultar Dispositivos Salvos Offline (${offlineSpeakers.size})"
+                                } else {
+                                    "Mostrar Dispositivos Salvos Offline (${offlineSpeakers.size})"
+                                }
+                            )
+                        }
+                        if (showOfflineSaved) {
+                            offlineSpeakers.forEach { spk ->
+                                SpeakerSelectionRow(
+                                    speaker = spk,
+                                    checked = spk.id in selectedSpeakerIds,
+                                    onToggle = { onToggleSpeakerSelection(spk.id) }
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = lanReceiverLabel,
                         onValueChange = { lanReceiverLabel = it },
@@ -152,7 +229,7 @@ fun GroupsScreen(
                     }
                     if (!capabilities.isGateG2Passed) {
                         Text(
-                            text = "Nota: APP_FANOUT permanece desabilitado até que o isolamento físico T5/T6 (Gate G2) seja comprovado em Diagnóstico. Para compartilhamento imediato use Compartilhamento Nativo (OEM).",
+                            text = "Nota: APP_FANOUT permanece desabilitado até que o isolamento físico T5/T6 (Gate G2) seja comprovado em Diagnóstico. Para 2+ caixas Bluetooth use Compartilhamento Nativo (OEM).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -198,7 +275,7 @@ fun GroupsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "${grp.members.size} caixa(s) · Backend: ${grp.preferredBackend.displayNamePt}",
+                            text = "${grp.members.size} caixa(s): ${grp.members.joinToString(", ") { it.displayName }} · ${grp.preferredBackend.displayNamePt}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -207,6 +284,38 @@ fun GroupsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SpeakerSelectionRow(
+    speaker: SpeakerDevice,
+    checked: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = { onToggle() }
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${speaker.aliasName} (${speaker.reportedCodec})",
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "${speaker.connectionStatusLabelPt} · ID ${speaker.redactedAddress}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (speaker.isConnected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
         }
     }
 }
