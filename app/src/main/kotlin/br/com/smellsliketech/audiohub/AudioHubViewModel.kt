@@ -55,6 +55,7 @@ import br.com.smellsliketech.audiohub.core.model.TestSignalKind
 import br.com.smellsliketech.audiohub.core.model.TransportKind
 import br.com.smellsliketech.audiohub.core.platform.PermissionHelper
 import br.com.smellsliketech.audiohub.core.platform.PlatformAudioInspector
+import br.com.smellsliketech.audiohub.core.platform.SharedRouteSelectionStatus
 import br.com.smellsliketech.audiohub.feature.calibration.AcousticCalibrationRunner
 import br.com.smellsliketech.audiohub.feature.calibration.CalibrationStatsPlanner
 import kotlinx.coroutines.Job
@@ -63,9 +64,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -150,6 +153,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     private val speakerCalibrationAccumulator =
         mutableMapOf<EndpointId, Pair<String, CalibrationStatsPlanner.RobustSummary>>()
     private var calibrationJob: Job? = null
+    private var sharedRouteActivationJob: Job? = null
     private var userManuallyEditedSelection = false
 
     val savedSyncProfiles: StateFlow<List<SyncProfileModel>> = dao.observeSyncProfiles()
@@ -275,26 +279,93 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun activateSpeakerRoute(endpointId: EndpointId) {
+    fun addSpeakerToSharedPlayback(endpointId: EndpointId) {
         val name = combinedSpeakers().firstOrNull { it.id == endpointId }?.aliasName ?: "Caixa"
-        val transferred = inspector.transferToSpeaker(endpointId)
-        _uiBannerMessage.value = if (transferred) {
-            "Saída de áudio transferida para '$name'."
-        } else {
-            "Não foi possível transferir automaticamente para '$name'; use o Seletor de Saída."
-        }
+        val targetIds = preferredSharedRouteTargets() + endpointId
+        requestSharedPlayback(targetIds, appContext, "Adicionando '$name' sem remover a caixa que já está ativa.")
     }
 
     fun tryActivateDualAudioRoutes(uiContext: Context) {
-        val triedMulti = inspector.trySelectAllConnectedRoutesSimultaneously()
-        val activeAfter = inspector.speakers.value.count { it.isActiveOutputRoute }
-        if (triedMulti && activeAfter >= 2) {
-            _uiBannerMessage.value = "Saída dupla ativada! $activeAfter caixas estão tocando simultaneamente."
+        val targetIds = preferredSharedRouteTargets()
+        if (targetIds.size < 2) {
+            _uiBannerMessage.value = "Conecte e selecione pelo menos duas caixas Bluetooth para ativar a saída dupla."
             return
         }
+        requestSharedPlayback(
+            targetIds = targetIds,
+            uiContext = uiContext,
+            pendingMessage = "Solicitando as ${targetIds.size} caixas na mesma sessão de mídia, sem transferir/remover a rota atual."
+        )
+    }
+
+    private fun preferredSharedRouteTargets(): Set<EndpointId> {
+        val connected = combinedSpeakers().filter {
+            it.isConnected && it.transport in setOf(
+                TransportKind.BLUETOOTH_A2DP,
+                TransportKind.BLUETOOTH_LE_AUDIO,
+                TransportKind.AURACAST_BROADCAST
+            )
+        }
+        val selected = connected.filter { it.id in _selectedSpeakerIds.value }
+        return (if (selected.size >= 2) selected else connected).map { it.id }.toSet()
+    }
+
+    private fun requestSharedPlayback(
+        targetIds: Set<EndpointId>,
+        uiContext: Context,
+        pendingMessage: String
+    ) {
+        sharedRouteActivationJob?.cancel()
+        inspector.refreshSnapshot("Solicitacao de Saida Dupla")
+        val activeTargets = inspector.speakers.value.count { it.id in targetIds && it.isActiveOutputRoute }
+        if (targetIds.size >= 2 && activeTargets == targetIds.size) {
+            _uiBannerMessage.value =
+                "O Android já reporta ${targetIds.size} caixas na mesma sessão. Abra seu player; a prova acústica T1 confirma o som físico."
+            return
+        }
+
+        when (inspector.requestSharedPlayback(targetIds)) {
+            SharedRouteSelectionStatus.REQUESTED,
+            SharedRouteSelectionStatus.ALREADY_SELECTED -> {
+                _uiBannerMessage.value = "$pendingMessage Aguardando confirmação do Android."
+                awaitSharedRouteConfirmation(targetIds, uiContext)
+            }
+            SharedRouteSelectionStatus.NOT_SELECTABLE,
+            SharedRouteSelectionStatus.ROUTE_NOT_FOUND,
+            SharedRouteSelectionStatus.ROUTER_UNAVAILABLE,
+            SharedRouteSelectionStatus.REQUEST_FAILED -> openBluetoothSharingSettings(uiContext)
+        }
+    }
+
+    private fun awaitSharedRouteConfirmation(targetIds: Set<EndpointId>, uiContext: Context) {
+        sharedRouteActivationJob = viewModelScope.launch {
+            val allConfirmed = withTimeoutOrNull(3_000L) {
+                inspector.speakers.first { speakers ->
+                    targetIds.all { id ->
+                        speakers.firstOrNull { it.id == id }?.isActiveOutputRoute == true
+                    }
+                }
+            } != null
+            inspector.refreshSnapshot("Confirmacao de Saida Dupla")
+            val activeCount = inspector.speakers.value.count { it.id in targetIds && it.isActiveOutputRoute }
+            when {
+                allConfirmed || activeCount == targetIds.size -> {
+                    _uiBannerMessage.value =
+                        "O Android confirmou $activeCount caixas na mesma sessão de mídia. Abra Spotify, YouTube, Deezer ou outro player; confirme o áudio físico pelo teste T1."
+                }
+                activeCount >= 2 -> {
+                    _uiBannerMessage.value =
+                        "O Android confirmou $activeCount de ${targetIds.size} caixas selecionadas. O player já pode usar essas rotas; as demais continuam pendentes."
+                }
+                else -> openBluetoothSharingSettings(uiContext)
+            }
+        }
+    }
+
+    private fun openBluetoothSharingSettings(uiContext: Context) {
         runCatching { uiContext.startActivity(PermissionHelper.bluetoothSettingsIntent()) }
         _uiBannerMessage.value =
-            "Para tocar nas 2 caixas ao mesmo tempo no POCO X7 Pro: toque na seta '>' ao lado da segunda caixa no Bluetooth e ative 'Compartilhar áudio / Dual Audio' (ou no player da Central de Controle HyperOS)."
+            "A HyperOS não confirmou a saída múltipla. No Bluetooth, abra cada caixa pela seta '>' e ative 'Compartilhar áudio'; depois volte e toque em Atualizar. Não use a transferência de rota única."
     }
 
     fun selectAllConnectedSpeakers() {
