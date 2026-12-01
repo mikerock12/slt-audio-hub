@@ -1,7 +1,7 @@
 # Relatório de Compatibilidade — SLT Audio Hub
 
 **Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
-**Revisão:** 2.0 — 2026-11-30
+**Revisão:** 2.0 / `0.3.0-beta.1` — 2026-12-01
 
 ---
 
@@ -14,7 +14,9 @@
 | Compartilhamento nativo do sistema (`OEM_SHARED`) | Implementado | `NOT_TESTED` | Liberado ao confirmar `T1` (`G1`) |
 | Reprodução local SAF + Media3 + MediaSession | Implementado | `NOT_TESTED` | Disponível em `APP_SINGLE`, `OEM_SHARED` e modos avançados |
 | Fan-out PCM multipista (`APP_FANOUT`) | Implementado | `NOT_TESTED` | Bloqueado até aprovação física de `T5`/`T6` (`G2`) |
-| `SLT Sync` — Medição acústica de 12 sinais | Implementado | `NOT_TESTED` | Microfone embutido `TYPE_BUILTIN_MIC` confirmado (`T8`) |
+| `SLT Sync` — Medição acústica de 12 sinais | Implementado (`full-duplex 2,0 s` + filtro `420–6800 Hz`) | `NOT_TESTED` | Microfone embutido `TYPE_BUILTIN_MIC` confirmado (`T8`) |
+| `Teste de Som & Equalizador 3 Bandas` | Implementado (Rust `ThreeBandEq` + loop banda estéreo) | `NOT_TESTED` | Por caixa isolada em `G2`/`WIFI_RECEIVER`; comparação ao vivo + Seletor de Mídia em `OEM_SHARED` |
+| `Modo 2º Plano (YouTube, Spotify, Deezer)` | Implementado (`ForegroundService mediaPlayback` + `DynamicsProcessing`) | `NOT_TESTED` | Mantém monitoramento BT ativo sem roubar foco; EQ aplicado às sessões de áudio compatíveis |
 | `SLT Sync` — Aplicação individual de delay | Implementado | `NOT_TESTED` | Exige `perEndpointDelay == VERIFIED` (`G2`/`G3`); caso contrário opera em `MEASURED_ONLY` |
 | `SLT Channel Studio` (`L/R/C/Mono/2.1`) | Implementado | `NOT_TESTED` | Exige `perEndpointChannel == VERIFIED` (`G2`/`G4`) |
 | `SLT Motion Surround` físico entre grupos de caixas | Implementado | `NOT_TESTED` | Exige `G2`/`G4`; sem `G2`, exibe apenas `Efeito estéreo local` no player interno |

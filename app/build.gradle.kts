@@ -13,8 +13,8 @@ android {
         applicationId = "br.com.smellsliketech.audiohub"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0-beta.1"
+        versionCode = 2
+        versionName = "0.3.0-beta.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -75,6 +75,7 @@ dependencies {
     implementation(project(":feature:calibration"))
     implementation(project(":feature:channels"))
     implementation(project(":feature:motion"))
+    implementation(project(":feature:soundcheck"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

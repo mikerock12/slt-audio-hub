@@ -1,8 +1,8 @@
 # Status de Implementação — SLT Audio Hub
 
-**Revisão:** 2.0 (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)  
-**Última atualização:** 2026-11-30  
-**Dispositivo físico via ADB durante build inicial:** `Nenhum dispositivo conectado` (`adb devices` vazio — resultados físicos marcados honestamente como `NOT_TESTED`).
+**Revisão:** 2.0 / Release `0.3.0-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)  
+**Última atualização:** 2026-12-01  
+**Dispositivo físico via ADB durante build:** `Nenhum dispositivo conectado` (`adb devices` vazio — resultados físicos permanecem `NOT_TESTED`; correções de descoberta multicaixas Bluetooth e `SLT Sync 2,0 s` baseadas em evidência real do POCO X7 Pro com `AG-04` + `SP600`).
 
 ---
 
@@ -28,6 +28,7 @@
 | `AH-016` | `WIFI_RECEIVER` + APK `:receiver` (LAN autenticada AES-256-GCM + clock sync NTP-like) | `DONE` | `NOT_TESTED` | Alternativa real para controle individual multicaixas usando Androids/gateways secundários na LAN. |
 | `AH-017` | Mixer biquad (EQ/crossover Linkwitz-Riley), limiter lookahead, monitor térmico e hardening | `DONE` | `NOT_TESTED` | Redução preventiva de DSP opcional sob estresse térmico severo (`THERMAL_STATUS_SEVERE`). |
 | `AH-018` | Build de APKs, manual pt-BR, relatório de compatibilidade, licenças/SBOM e CI | `DONE` | `NOT_TESTED` | Assinatura de produção mantida fora do Git sob controle exclusivo do proprietário. |
+| `AH-019` | Descoberta multi-Bluetooth (`BluetoothProfile.A2DP`/`LE_AUDIO` + Seletor de Saída), `SLT Sync` full-duplex 2 s + passa-faixa `420–6800 Hz`, Serviço em 2º plano (`DynamicsProcessing` para apps externos) e **Teste de Som + EQ 3 bandas** (`:feature:soundcheck`, Room v3) | `DONE` | `NOT_TESTED` | Release `0.3.0-beta.1` (`versionCode = 2`). |
 | `AH-LAB` | Módulo experimental isolado `:lab:shizuku` e ADR 0006 | `DONE` | `NOT_TESTED` | Totalmente desacoplado de `:app` e `:receiver`. |
 
 ---

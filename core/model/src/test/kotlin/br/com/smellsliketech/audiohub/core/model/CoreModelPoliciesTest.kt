@@ -114,4 +114,20 @@ class CoreModelPoliciesTest {
             RedactionPolicy.redactFingerprint("POCO/duchamp_global/duchamp:15/AP3A.240905/OS2.0:user/release-keys")
         )
     }
+
+    @Test
+    fun `speaker eq presets and per-speaker mute defaults stay within safe bounds`() {
+        val member = GroupMemberConfig(EndpointId("spk-1"), "SP600", 0)
+        assertFalse(member.muted)
+        assertEquals(0.0f, member.eqBassDb, 1e-4f)
+        assertEquals(0.0f, member.eqMidDb, 1e-4f)
+        assertEquals(0.0f, member.eqTrebleDb, 1e-4f)
+
+        for (preset in EqPresetKind.entries) {
+            assertTrue(preset.bassDb in -12f..12f)
+            assertTrue(preset.midDb in -12f..12f)
+            assertTrue(preset.trebleDb in -12f..12f)
+        }
+        assertEquals(4, SoundCheckMixKind.entries.size)
+    }
 }

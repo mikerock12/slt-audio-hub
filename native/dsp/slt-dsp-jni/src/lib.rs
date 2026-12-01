@@ -5,10 +5,13 @@ use jni::objects::{JClass, JFloatArray, JLongArray};
 use jni::sys::{jboolean, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use slt_dsp::biquad::CrossoverMode;
-use slt_dsp::matrix::{ChannelMatrix, SpeakerRole};
+use slt_dsp::matrix::SpeakerRole;
 use slt_dsp::motion::{MotionMode, MotionParams};
 use slt_dsp::pipeline::FanoutDspEngine;
-use slt_dsp::probe::{generate_log_chirp, generate_procedural_stereo_demo};
+use slt_dsp::probe::{
+    generate_band_soundcheck_loop, generate_log_chirp, generate_procedural_stereo_demo,
+    SoundCheckMixMode,
+};
 use slt_dsp::sync::{
     build_delay_plan, estimate_probe, robust_estimate, ProbeLimits, ProbeResult, TimeMapping,
 };
@@ -57,6 +60,30 @@ pub extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_RustDspN
     let out = env
         .new_float_array(stereo.len() as i32)
         .expect("Failed to allocate JFloatArray for demo audio");
+    let _ = env.set_float_array_region(&out, 0, &stereo);
+    out
+}
+
+#[no_mangle]
+pub extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_RustDspNative_nativeGenerateBandSoundCheck<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    sample_rate: jint,
+    bars: jint,
+    gain_dbfs: jfloat,
+    mix_mode_ordinal: jint,
+) -> JFloatArray<'local> {
+    let stereo = generate_band_soundcheck_loop(
+        sample_rate.max(8_000) as u32,
+        bars.clamp(1, 8) as u32,
+        gain_dbfs,
+        SoundCheckMixMode::from_ordinal(mix_mode_ordinal),
+    );
+    let out = env
+        .new_float_array(stereo.len() as i32)
+        .expect("Failed to allocate JFloatArray for band soundcheck");
     let _ = env.set_float_array_region(&out, 0, &stereo);
     out
 }
@@ -264,7 +291,7 @@ pub unsafe extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_R
         _ => CrossoverMode::Bypass,
     };
     let ok1 = engine.set_endpoint_delay_us(idx, delay_us.max(0) as u64, false);
-    let ok2 = engine.set_endpoint_matrix(idx, ChannelMatrix::from_role(role, gain_db), 40.0);
+    let ok2 = engine.set_endpoint_role(idx, role, gain_db, 40.0);
     let ok3 = engine.set_endpoint_crossover(idx, crossover_hz, xmode);
     if ok1 && ok2 && ok3 {
         JNI_TRUE
@@ -273,7 +300,111 @@ pub unsafe extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_R
     }
 }
 
-/// Processes a single stereo block for up to 2 primary endpoint buffers via JNI, returning telemetry `[phase, w, mono_warn]`.
+/// Updates per-endpoint mute state (30 ms click-free ramp), trim gain, and 3-band EQ (Graves/Médios/Agudos).
+/// # Safety
+/// `handle` must be a valid `FanoutDspEngine` pointer.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_RustDspNative_nativeSetEndpointEqAndMute(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    endpoint_index: jint,
+    muted: jboolean,
+    gain_db: jfloat,
+    bass_db: jfloat,
+    mid_db: jfloat,
+    treble_db: jfloat,
+) -> jboolean {
+    if handle == 0 || endpoint_index < 0 {
+        return JNI_FALSE;
+    }
+    let engine = &mut *(handle as *mut FanoutDspEngine);
+    let ok = engine.set_endpoint_eq_and_mute(
+        endpoint_index as usize,
+        muted == JNI_TRUE,
+        gain_db,
+        bass_db,
+        mid_db,
+        treble_db,
+    );
+    if ok {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+/// Loads and processes a master stereo block through Motion Surround once without heap allocation.
+/// Returns telemetry `[phase, w, mono_warn]`.
+/// # Safety
+/// `handle` must be a valid `FanoutDspEngine` pointer.
+#[no_mangle]
+pub unsafe extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_RustDspNative_nativeLoadMasterBlock<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    master_in: JFloatArray<'local>,
+) -> JFloatArray<'local> {
+    let telem_arr = env.new_float_array(3).expect("telemetry array");
+    if handle == 0 {
+        return telem_arr;
+    }
+    let engine = &mut *(handle as *mut FanoutDspEngine);
+    let len = env.get_array_length(&master_in).unwrap_or(0).max(0) as usize;
+    let copy_len = {
+        let scratch = engine.jni_in_scratch_mut(len);
+        let n = scratch.len();
+        if n > 0 {
+            let _ = env.get_float_array_region(&master_in, 0, scratch);
+        }
+        n
+    };
+    engine.load_from_jni_in_scratch(copy_len);
+
+    let t = engine.motion_telemetry();
+    let packed = [
+        t.phase_0_to_1,
+        t.cross_weight_w,
+        if t.input_appears_mono { 1.0 } else { 0.0 },
+    ];
+    let _ = env.set_float_array_region(&telem_arr, 0, &packed);
+    telem_arr
+}
+
+/// Renders one endpoint from the loaded master block into `endpoint_out` with zero heap allocation.
+/// # Safety
+/// `handle` must be a valid `FanoutDspEngine` pointer.
+#[no_mangle]
+pub unsafe extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_RustDspNative_nativeRenderEndpointBlock<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    handle: jlong,
+    endpoint_index: jint,
+    endpoint_out: JFloatArray<'local>,
+) -> jboolean {
+    if handle == 0 || endpoint_index < 0 {
+        return JNI_FALSE;
+    }
+    let engine = &mut *(handle as *mut FanoutDspEngine);
+    let rendered = engine.render_endpoint_to_jni_scratch(endpoint_index as usize);
+    if rendered.is_empty() {
+        return JNI_FALSE;
+    }
+    let out_len = env.get_array_length(&endpoint_out).unwrap_or(0).max(0) as usize;
+    let copy_len = rendered.len().min(out_len);
+    if copy_len > 0 {
+        let _ = env.set_float_array_region(&endpoint_out, 0, &rendered[..copy_len]);
+    }
+    JNI_TRUE
+}
+
+/// Processes a single stereo block for up to 2 primary endpoint buffers via JNI without per-block heap allocation.
+/// Returns telemetry `[phase, w, mono_warn]`.
 /// # Safety
 /// `handle` must be a valid `FanoutDspEngine` pointer.
 #[no_mangle]
@@ -293,16 +424,22 @@ pub unsafe extern "system" fn Java_br_com_smellsliketech_audiohub_audio_engine_R
     }
     let engine = &mut *(handle as *mut FanoutDspEngine);
     let len = env.get_array_length(&master_in).unwrap_or(0).max(0) as usize;
-    let mut in_buf = vec![0.0f32; len];
-    let mut a_buf = vec![0.0f32; len];
-    let mut b_buf = vec![0.0f32; len];
-    let _ = env.get_float_array_region(&master_in, 0, &mut in_buf);
-    {
-        let mut outs: [&mut [f32]; 2] = [&mut a_buf, &mut b_buf];
-        engine.process_master_block(&in_buf, &mut outs);
+    let copy_len = {
+        let scratch = engine.jni_in_scratch_mut(len);
+        let n = scratch.len();
+        if n > 0 {
+            let _ = env.get_float_array_region(&master_in, 0, scratch);
+        }
+        n
+    };
+    engine.load_from_jni_in_scratch(copy_len);
+    let (a_buf, b_buf) = engine.render_two_endpoints_to_jni_scratch();
+    if !a_buf.is_empty() {
+        let _ = env.set_float_array_region(&out_a, 0, a_buf);
     }
-    let _ = env.set_float_array_region(&out_a, 0, &a_buf);
-    let _ = env.set_float_array_region(&out_b, 0, &b_buf);
+    if !b_buf.is_empty() {
+        let _ = env.set_float_array_region(&out_b, 0, b_buf);
+    }
 
     let t = engine.motion_telemetry();
     let packed = [

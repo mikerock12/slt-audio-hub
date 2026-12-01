@@ -39,6 +39,7 @@ slt-audio-hub/
   feature/calibration/       # Assistente SLT Sync (12 probes por caixa, SNR, mediana/MAD, validação de grupo)
   feature/channels/          # SLT Channel Studio (mapa 2D, presets Festa/Estéreo/3.0/2.1, teste L/R com rampa)
   feature/motion/            # SLT Motion Surround (Cross-Swap, Pan Travel, Center Flow, Orbit, Manual)
+  feature/soundcheck/        # Teste de Som musical (baixo, bateria, guitarra estéreo), mute/solo e EQ 3 bandas por caixa
   receiver/                  # APK receptor opcional (:receiver) para Android/gateway secundário na LAN
   lab/shizuku/               # Módulo experimental isolado (não incluído nos APKs de produção)
   native/dsp/                # Workspace Rust (slt-dsp + slt-dsp-jni): FFT xcorr, MAD, delay Lagrange, Motion, EQ/limiter
