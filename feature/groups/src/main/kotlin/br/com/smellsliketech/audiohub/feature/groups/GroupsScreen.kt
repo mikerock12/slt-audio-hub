@@ -126,15 +126,15 @@ fun GroupsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "As ${connectedSpeakers.size} caixas estão conectadas, mas o Android/HyperOS ainda não confirmou todas na mesma sessão. Toque em 'Ativar Saída Dupla' para adicionar as rotas sem substituir a caixa atual. Se a ROM não aceitar, abra Configurações Bluetooth -> seta '>' em cada caixa -> 'Compartilhar áudio'.",
+                            text = "Nesta ROM, o Seletor de Mídia apenas troca a caixa ativa: não selecione a segunda caixa nele. Use 'Configurar Compartilhar Áudio' e, no Bluetooth, ative 'Compartilhar áudio' na caixa conectada; confirme a segunda caixa quando a HyperOS solicitar. Durante a música, o app verifica o estado A2DP de cada caixa.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = onTryDualAudioMultiRoute) {
-                                Text("Ativar Saída Dupla (HyperOS / Multi-Rota)")
+                                Text("Configurar Compartilhar Áudio (HyperOS)")
                             }
                             OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                                Text("Seletor de Mídia Android")
+                                Text("Trocar Saída (uma por vez)")
                             }
                         }
                     }
@@ -188,7 +188,7 @@ fun GroupsScreen(
                                 )
                             }
                             OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                                Text("Seletor de Saída / Dual Audio")
+                                Text("Trocar Saída (uma por vez)")
                             }
                         }
                     }
@@ -357,7 +357,7 @@ private fun SpeakerSelectionRow(
         }
         if (onAddRouteToSharedSession != null) {
             OutlinedButton(onClick = onAddRouteToSharedSession) {
-                Text("Adicionar à Saída")
+                Text("Configurar Compartilhamento")
             }
         }
     }

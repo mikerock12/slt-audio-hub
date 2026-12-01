@@ -90,7 +90,7 @@ fun DiagnosticsScreen(
                             }
                         }
                         Button(onClick = onOpenOemBluetoothSettings) {
-                            Text("Configurações Bluetooth / Dual Audio OEM")
+                            Text("Configurações Bluetooth / Compartilhar Áudio OEM")
                         }
                         OutlinedButton(onClick = onRefreshSnapshot) {
                             Text("Atualizar Rotas")

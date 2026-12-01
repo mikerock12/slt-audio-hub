@@ -273,7 +273,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     fun openSystemMediaOutputSwitcher(uiContext: Context) {
         val opened = inspector.openSystemMediaOutputSwitcher(uiContext)
         _uiBannerMessage.value = if (opened) {
-            "Seletor de Saída aberto. Para tocar nas 2 caixas ao mesmo tempo na HyperOS, ative Compartilhar Áudio nas Configurações Bluetooth ou na Central de Controle."
+            "Seletor de Saída aberto. Nesta HyperOS ele apenas troca a rota; para duas caixas, use Compartilhar áudio nas Configurações Bluetooth."
         } else {
             "Abra as Configurações Bluetooth da HyperOS para ativar o compartilhamento de áudio."
         }
@@ -365,7 +365,7 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
     private fun openBluetoothSharingSettings(uiContext: Context) {
         runCatching { uiContext.startActivity(PermissionHelper.bluetoothSettingsIntent()) }
         _uiBannerMessage.value =
-            "A HyperOS não confirmou a saída múltipla. No Bluetooth, abra cada caixa pela seta '>' e ative 'Compartilhar áudio'; depois volte e toque em Atualizar. Não use a transferência de rota única."
+            "A HyperOS não expôs a multisseleção ao app. No Bluetooth, abra a primeira caixa conectada pela seta '>' e ative 'Compartilhar áudio'; conecte/confirme a segunda quando solicitado. Não use o Seletor de Mídia para isso: ele apenas troca a rota. Inicie uma música, volte e toque em Atualizar."
     }
 
     fun selectAllConnectedSpeakers() {
