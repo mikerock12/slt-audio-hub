@@ -130,4 +130,15 @@ class CoreModelPoliciesTest {
         }
         assertEquals(4, SoundCheckMixKind.entries.size)
     }
+
+    @Test
+    fun `speaker name sanitizer strips HyperOS dontapplycevolume prefix for clean display and matching`() {
+        assertEquals("AG-04", SpeakerNameSanitizer.clean("dontapplycevolumeAG-04"))
+        assertEquals("AG-04", SpeakerNameSanitizer.clean("DONTAPPLYCEVOLUME AG-04 "))
+        assertEquals("SP600", SpeakerNameSanitizer.clean("SP600"))
+        assertEquals(
+            SpeakerNameSanitizer.canonicalKey("dontapplycevolumeAG-04"),
+            SpeakerNameSanitizer.canonicalKey("AG-04")
+        )
+    }
 }

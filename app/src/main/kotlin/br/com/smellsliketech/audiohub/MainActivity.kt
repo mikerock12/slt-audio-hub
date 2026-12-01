@@ -35,8 +35,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -101,6 +103,9 @@ class MainActivity : ComponentActivity() {
                     onOpenMediaOutputSwitcher = {
                         vm.openSystemMediaOutputSwitcher(this)
                     },
+                    onTryDualAudioMultiRoute = {
+                        vm.tryActivateDualAudioRoutes(this)
+                    },
                     onTakePersistableUri = { uri ->
                         runCatching {
                             contentResolver.takePersistableUriPermission(
@@ -123,9 +128,12 @@ fun AudioHubRootApp(
     reduceMotion: Boolean,
     onLaunchSystemBluetooth: () -> Unit,
     onOpenMediaOutputSwitcher: () -> Unit,
+    onTryDualAudioMultiRoute: () -> Unit,
     onTakePersistableUri: (android.net.Uri) -> Unit
 ) {
     var currentTab by rememberSaveable { mutableStateOf(HubTab.HOME) }
+    var initialBtPermRequested by rememberSaveable { mutableStateOf(false) }
+    var permissionCheckTick by rememberSaveable { mutableIntStateOf(0) }
 
     val speakers by vm.inspector.speakers.collectAsState()
     val routes by vm.inspector.reportedOutputRoutes.collectAsState()
@@ -152,12 +160,22 @@ fun AudioHubRootApp(
     val btPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        permissionCheckTick++
         vm.refreshRoutes()
+    }
+
+    // Automatically request BLUETOOTH_CONNECT & BLUETOOTH_SCAN on first launch so all connected speakers appear immediately
+    LaunchedEffect(Unit) {
+        if (!initialBtPermRequested && !vm.hasBluetoothPermission()) {
+            initialBtPermRequested = true
+            btPermissionLauncher.launch(PermissionHelper.requiredBluetoothPermissions().toTypedArray())
+        }
     }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
+        permissionCheckTick++
         vm.refreshRoutes()
     }
 
@@ -243,6 +261,11 @@ fun AudioHubRootApp(
                 .padding(innerPadding)
         ) {
             val mergedSpeakers = (speakers + vm.combinedSpeakers()).distinctBy { it.id }
+            val hasBtPermissionNow = permissionCheckTick >= 0 && vm.hasBluetoothPermission()
+            val hasMicPermissionNow = permissionCheckTick >= 0 && vm.hasMicPermission()
+            val requestBtPermissionsAction: () -> Unit = {
+                btPermissionLauncher.launch(PermissionHelper.requiredBluetoothPermissions().toTypedArray())
+            }
 
             when (currentTab) {
                 HubTab.HOME -> HomeOverviewScreen(
@@ -250,7 +273,9 @@ fun AudioHubRootApp(
                     activeGroup = activeGroup,
                     capabilities = capabilities,
                     backgroundStatus = backgroundStatus,
+                    hasBtPermission = hasBtPermissionNow,
                     bannerMessage = bannerMessage,
+                    onRequestBtPermission = requestBtPermissionsAction,
                     onQuickPartyMode = {
                         vm.selectChannelPreset(ChannelPresetKind.PARTY_MIRROR)
                         vm.playActiveSource()
@@ -270,8 +295,12 @@ fun AudioHubRootApp(
                     capabilities = capabilities,
                     savedGroups = savedGroups,
                     activeGroup = activeGroup,
+                    hasBtPermission = hasBtPermissionNow,
+                    onRequestBtPermission = requestBtPermissionsAction,
                     onToggleSpeakerSelection = vm::toggleSpeakerSelection,
                     onSelectAllConnectedSpeakers = vm::selectAllConnectedSpeakers,
+                    onActivateSingleSpeakerRoute = vm::activateSpeakerRoute,
+                    onTryDualAudioMultiRoute = onTryDualAudioMultiRoute,
                     onSelectBackend = vm::selectBackendExplicitly,
                     onAddSimulatedBenchPairForDemo = vm::addVirtualBenchFixturePair,
                     onAddLanReceiverEndpoint = vm::addLanReceiverEndpoint,
@@ -284,7 +313,7 @@ fun AudioHubRootApp(
                 HubTab.SYNC -> CalibrationScreen(
                     activeGroup = activeGroup,
                     capabilities = capabilities,
-                    hasMicPermission = vm.hasMicPermission(),
+                    hasMicPermission = hasMicPermissionNow,
                     isCalibrating = isCalibrating,
                     calibratingSpeakerName = calSpeaker,
                     validCountZeroToTwelve = calValidCount,
@@ -370,7 +399,7 @@ fun AudioHubRootApp(
                     routes = routes,
                     capabilities = capabilities,
                     experiments = experiments,
-                    hasBtPermission = vm.hasBluetoothPermission(),
+                    hasBtPermission = hasBtPermissionNow,
                     lastExportMessage = lastExport,
                     onRequestBtPermission = {
                         btPermissionLauncher.launch(PermissionHelper.requiredBluetoothPermissions().toTypedArray())
@@ -404,7 +433,9 @@ private fun HomeOverviewScreen(
     activeGroup: br.com.smellsliketech.audiohub.core.model.SpeakerGroup?,
     capabilities: br.com.smellsliketech.audiohub.core.model.CapabilitySnapshot,
     backgroundStatus: BackgroundHubStatus,
+    hasBtPermission: Boolean,
     bannerMessage: String,
+    onRequestBtPermission: () -> Unit,
     onQuickPartyMode: () -> Unit,
     onToggleBackgroundHub: (Boolean) -> Unit,
     onOpenMediaOutputSwitcher: () -> Unit,
@@ -420,6 +451,26 @@ private fun HomeOverviewScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (!hasBtPermission) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Permissão Bluetooth Pendente", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Conceda acesso a Dispositivos Próximos para que todas as caixas Bluetooth conectadas apareçam juntas.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = onRequestBtPermission) {
+                            Text("Permitir Acesso Bluetooth")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Text(
                 text = "Central de Som Multicaixas — Smells Like Tech",
