@@ -1,7 +1,7 @@
 # Relatório de Compatibilidade — SLT Audio Hub
 
 **Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
-**Revisão:** 2.0 / `0.3.0-beta.1` — 2026-12-01
+**Revisão:** 2.0 / `0.3.2-beta.1` — 2026-12-01
 
 ---
 
@@ -31,3 +31,4 @@
 1. **Dual Audio / Compartilhamento Bluetooth A2DP:** embora o POCO X7 Pro documente compartilhamento de áudio Bluetooth e Bluetooth 6.0, o Android público geralmente gerencia o espelhamento A2DP dentro do serviço de sistema/HAL sem expor sinks `AudioTrack` separados ao APK comum. Se `T5`/`T6` demonstrarem que dois `AudioTrack`s convergem na mesma mistura OEM, o aplicativo manterá `OEM_SHARED` ativo para tocar a mesma música em todas as caixas (`G1`) e marcará `APP_FANOUT` como `UNSUPPORTED` para aquela combinação, sugerindo `WIFI_RECEIVER` caso o usuário deseje `SLT Sync` aplicado, `Channel Studio` ou `Motion Surround` físico.
 2. **LE Audio e Auracast:** caixas Bluetooth Classic (A2DP apenas) **não** se tornam receptoras Auracast por atualização do app no telefone. O transporte `LE_SHARED` só atua quando tanto o telefone quanto os receptores suportam LE Audio.
 3. **Apps de streaming (Spotify, YouTube etc.):** funcionam naturalmente no modo `OEM_SHARED` porque o sistema operacional roteia o mix principal. A captura para DSP próprio (`AudioPlaybackCaptureConfiguration`) depende exclusivamente da política `allowAudioPlaybackCapture` do app de origem e de ausência de DRM.
+4. **Adição versus transferência de rota:** a partir de `0.3.2-beta.1`, a saída dupla usa `RoutingController.selectRoute()` e preserva as rotas já selecionadas; `transferTo()` fica restrito a solo/calibração. A API pode ignorar rotas ausentes de `selectableRoutes`, caso em que o app abre o Compartilhar áudio nativo. A confirmação visual é `SUPPORTED_REPORTED`; somente `T1`/`T2` comprovam áudio físico simultâneo.
