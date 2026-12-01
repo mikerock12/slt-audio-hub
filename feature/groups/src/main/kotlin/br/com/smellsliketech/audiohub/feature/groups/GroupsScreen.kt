@@ -46,8 +46,12 @@ fun GroupsScreen(
     capabilities: CapabilitySnapshot,
     savedGroups: List<SpeakerGroup>,
     activeGroup: SpeakerGroup?,
+    hasBtPermission: Boolean,
+    onRequestBtPermission: () -> Unit,
     onToggleSpeakerSelection: (EndpointId) -> Unit,
     onSelectAllConnectedSpeakers: () -> Unit,
+    onActivateSingleSpeakerRoute: (EndpointId) -> Unit,
+    onTryDualAudioMultiRoute: () -> Unit,
     onSelectBackend: (BackendKind) -> Unit,
     onAddSimulatedBenchPairForDemo: () -> Unit,
     onAddLanReceiverEndpoint: (String) -> Unit,
@@ -87,23 +91,51 @@ fun GroupsScreen(
             )
         }
 
+        if (!hasBtPermission) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Permissão Bluetooth Necessária (Dispositivos Próximos)",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Sem a permissão Bluetooth do Android 12+, o sistema oculta as caixas pareadas e os perfis A2DP conectados. Conceda agora para detectar todas as caixas juntas.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = onRequestBtPermission) {
+                            Text("Permitir Acesso Bluetooth Agora")
+                        }
+                    }
+                }
+            }
+        }
+
         if (connectedSpeakers.size >= 2 && connectedSpeakers.any { !it.isActiveOutputRoute }) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "${connectedSpeakers.size} Caixas Conectadas no Bluetooth — Ative a Saída Dupla",
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "O Bluetooth conectou suas caixas, mas o Android/HyperOS está enviando áudio para apenas uma rota ativa no momento. Toque abaixo para abrir o Seletor de Mídia do sistema e marcar ambas as caixas simultaneamente.",
+                            text = "As ${connectedSpeakers.size} caixas estão conectadas, mas o Android/HyperOS está mantendo 1 rota ativa por vez. No POCO X7 Pro: toque em 'Ativar Saída Dupla' ou abra Configurações Bluetooth -> seta '>' na caixa -> 'Compartilhar áudio / Áudio duplo' (ou no ícone de saída do player da Central de Controle HyperOS).",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Button(onClick = onOpenMediaOutputSwitcher) {
-                            Text("Abrir Seletor de Saída / Dual Audio (HyperOS/Android)")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onTryDualAudioMultiRoute) {
+                                Text("Ativar Saída Dupla (HyperOS / Multi-Rota)")
+                            }
+                            OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
+                                Text("Seletor de Mídia Android")
+                            }
                         }
                     }
                 }
@@ -137,7 +169,12 @@ fun GroupsScreen(
                             SpeakerSelectionRow(
                                 speaker = spk,
                                 checked = spk.id in selectedSpeakerIds,
-                                onToggle = { onToggleSpeakerSelection(spk.id) }
+                                onToggle = { onToggleSpeakerSelection(spk.id) },
+                                onActivateRouteHere = if (!spk.isActiveOutputRoute) {
+                                    { onActivateSingleSpeakerRoute(spk.id) }
+                                } else {
+                                    null
+                                }
                             )
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -292,7 +329,8 @@ fun GroupsScreen(
 private fun SpeakerSelectionRow(
     speaker: SpeakerDevice,
     checked: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onActivateRouteHere: (() -> Unit)? = null
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -316,6 +354,11 @@ private fun SpeakerSelectionRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
             )
+        }
+        if (onActivateRouteHere != null) {
+            OutlinedButton(onClick = onActivateRouteHere) {
+                Text("Ativar Som")
+            }
         }
     }
 }
