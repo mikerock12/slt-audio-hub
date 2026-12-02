@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,7 +51,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import br.com.smellsliketech.audiohub.core.model.BackgroundHubStatus
 import br.com.smellsliketech.audiohub.core.model.ChannelPresetKind
 import br.com.smellsliketech.audiohub.core.model.SyncProfileModel
@@ -65,12 +69,10 @@ import br.com.smellsliketech.audiohub.feature.player.PlayerScreen
 import br.com.smellsliketech.audiohub.feature.soundcheck.SoundCheckScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/**
- * All 10 primary navigation destinations (9 spec §9 sections + interactive Sound Check & EQ):
- * Início, Caixas, Sincronia, Canais, Motion, Teste & EQ, Player, Perfis, Diagnóstico, Configurações.
- */
 enum class HubTab(val labelPt: String) {
     HOME("Início"),
     GROUPS("Caixas"),
@@ -81,14 +83,29 @@ enum class HubTab(val labelPt: String) {
     PLAYER("Player"),
     PROFILES("Perfis"),
     DIAGNOSTICS("Diagnóstico"),
-    SETTINGS("Configurações")
+    SETTINGS("Configurações"),
+    ABOUT("Sobre")
 }
 
 class MainActivity : ComponentActivity() {
+    private val vm: AudioHubViewModel by viewModels()
+
+    override fun onResume() {
+        super.onResume()
+        vm.inspector.refreshSnapshot("Retorno ao aplicativo")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    vm.checkForUpdates()
+                    delay(300_000L)
+                }
+            }
+        }
         setContent {
-            val vm: AudioHubViewModel = viewModel()
             val darkTheme by vm.prefs.darkThemeFlow.collectAsState(initial = true)
             val reduceMotion by vm.prefs.reduceMotionFlow.collectAsState(initial = false)
 
@@ -103,8 +120,8 @@ class MainActivity : ComponentActivity() {
                     onOpenMediaOutputSwitcher = {
                         vm.openSystemMediaOutputSwitcher(this)
                     },
-                    onTryDualAudioMultiRoute = {
-                        vm.tryActivateDualAudioRoutes(this)
+                    onRequestGroupSharing = {
+                        vm.requestGroupSharing(this)
                     },
                     onTakePersistableUri = { uri ->
                         runCatching {
@@ -128,7 +145,7 @@ fun AudioHubRootApp(
     reduceMotion: Boolean,
     onLaunchSystemBluetooth: () -> Unit,
     onOpenMediaOutputSwitcher: () -> Unit,
-    onTryDualAudioMultiRoute: () -> Unit,
+    onRequestGroupSharing: () -> Unit,
     onTakePersistableUri: (android.net.Uri) -> Unit
 ) {
     var currentTab by rememberSaveable { mutableStateOf(HubTab.HOME) }
@@ -156,6 +173,8 @@ fun AudioHubRootApp(
     val soundCheckState by vm.soundCheckState.collectAsState()
     val backgroundStatus by vm.backgroundStatus.collectAsState()
     val bannerMessage by vm.uiBannerMessage.collectAsState()
+    val sharingMessage by vm.sharingMessage.collectAsState()
+    val updateState by vm.updateState.collectAsState()
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -204,36 +223,57 @@ fun AudioHubRootApp(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("SLT Audio Hub", fontWeight = FontWeight.Bold)
-                        val bgTag = if (backgroundStatus.isRunningInBackground) " · 2º Plano ATIVO" else ""
-                        Text(
-                            text = "${opState.phase.labelPt} · ${activeGroup?.preferredBackend?.displayNamePt ?: "OEM_SHARED"}$bgTag",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("SLT Audio Hub", fontWeight = FontWeight.Bold)
+                            val bgTag = if (backgroundStatus.isRunningInBackground) " · 2º Plano ATIVO" else ""
+                            Text(
+                                text = "${opState.phase.labelPt} · ${activeGroup?.preferredBackend?.displayNamePt ?: "OEM_SHARED"}$bgTag",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    },
+                    actions = {
+                        // Always-accessible Emergency Stop / Restore button per §9
+                        Button(
+                            onClick = { vm.emergencyStopAllAudio() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFC92A2A),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .semantics {
+                                    contentDescription = "Botão de emergência: parar todo o áudio e restaurar estado seguro"
+                                }
+                        ) {
+                            Text("Parar Áudio")
+                        }
                     }
-                },
-                actions = {
-                    // Always-accessible Emergency Stop / Restore button per §9
-                    Button(
-                        onClick = { vm.emergencyStopAllAudio() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFC92A2A),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .semantics {
-                                contentDescription = "Botão de emergência: parar todo o áudio e restaurar estado seguro"
+                )
+                val available = updateState as? AppUpdateStatus.Available
+                if (available != null && currentTab != HubTab.ABOUT) {
+                    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Atualização disponível · ${available.version}",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            OutlinedButton(onClick = { currentTab = HubTab.ABOUT }) {
+                                Text("Ver atualização")
                             }
-                    ) {
-                        Text("Parar Áudio")
+                        }
                     }
                 }
-            )
+            }
         },
         bottomBar = {
             Surface(tonalElevation = 4.dp) {
@@ -299,8 +339,8 @@ fun AudioHubRootApp(
                     onRequestBtPermission = requestBtPermissionsAction,
                     onToggleSpeakerSelection = vm::toggleSpeakerSelection,
                     onSelectAllConnectedSpeakers = vm::selectAllConnectedSpeakers,
-                    onAddSpeakerToSharedPlayback = vm::addSpeakerToSharedPlayback,
-                    onTryDualAudioMultiRoute = onTryDualAudioMultiRoute,
+                    sharingMessage = sharingMessage,
+                    onRequestGroupSharing = onRequestGroupSharing,
                     onSelectBackend = vm::selectBackendExplicitly,
                     onAddSimulatedBenchPairForDemo = vm::addVirtualBenchFixturePair,
                     onAddLanReceiverEndpoint = vm::addLanReceiverEndpoint,
@@ -411,6 +451,7 @@ fun AudioHubRootApp(
                     onUpdateExperimentVerdict = vm::updateExperimentVerdict,
                     onExportRedactedReport = vm::exportRedactedDiagnosticReports
                 )
+                HubTab.ABOUT -> AboutScreen(updateState = updateState, onCheck = { vm.checkForUpdates(force = true) })
                 HubTab.SETTINGS -> SettingsScreen(
                     darkTheme = darkTheme,
                     reduceMotion = reduceMotion,
@@ -657,6 +698,54 @@ private fun SettingsScreen(
                 Text("• Zero telemetria externa e zero gravação permanente de microfone.", style = MaterialTheme.typography.bodySmall)
                 Text("• Relatórios de diagnóstico redigem endereços MAC e build fingerprint por padrão.", style = MaterialTheme.typography.bodySmall)
                 Text("• Idioma padrão: Português (pt-BR) · Smells Like Tech v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun AboutScreen(updateState: AppUpdateStatus, onCheck: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Sobre", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            Text("SLT Audio Hub · ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold)
+            Text("Build ${BuildConfig.VERSION_CODE} · Smells Like Tech", style = MaterialTheme.typography.bodySmall)
+        }
+        item {
+            Text("Central de áudio para Android com player local, grupos de caixas e diagnóstico de rotas Bluetooth. O compartilhamento usa as saídas disponibilizadas pelo sistema.")
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Atualizações", fontWeight = FontWeight.Bold)
+                    Text(
+                        when (updateState) {
+                            AppUpdateStatus.Idle -> "Consulte a versão publicada no portal."
+                            AppUpdateStatus.Checking -> "Consultando o portal…"
+                            AppUpdateStatus.Current -> "Você já tem a versão mais recente do portal."
+                            AppUpdateStatus.Unavailable -> "Não foi possível consultar o portal. Tente novamente."
+                            is AppUpdateStatus.Available -> "A versão ${updateState.version} está disponível."
+                        }
+                    )
+                    if (updateState is AppUpdateStatus.Available) {
+                        Button(onClick = { uriHandler.openUri(AudioHubUpdates.DOWNLOAD_URL) }) {
+                            Text("Baixar atualização")
+                        }
+                    }
+                    OutlinedButton(onClick = onCheck, enabled = updateState != AppUpdateStatus.Checking) {
+                        Text("Verificar agora")
+                    }
+                }
+            }
+        }
+        item {
+            OutlinedButton(onClick = { uriHandler.openUri(AudioHubUpdates.PORTAL_PAGE) }) {
+                Text("Abrir página no portal")
             }
         }
     }

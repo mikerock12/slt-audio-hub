@@ -1,5 +1,6 @@
 package br.com.smellsliketech.audiohub.core.platform
 
+import br.com.smellsliketech.audiohub.core.model.EndpointId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,32 +41,21 @@ class SharedRouteSelectionPlannerTest {
     }
 
     @Test
-    fun `A2DP streaming is active even when MediaRouter exposes only another route`() {
-        assertTrue(
-            SharedRouteSelectionPlanner.hasActiveOutput(
-                hasAudioOutput = false,
-                isSelectedMediaRoute = false,
-                isA2dpStreaming = true
-            )
-        )
+    fun `A2DP can report both speakers even when only one is selected in the router`() {
+        val left = EndpointId("AG-04")
+        val right = EndpointId("SP600")
+        assertTrue(SharedRouteSelectionPlanner.hasCommonEvidence(
+            setOf(left, right), setOf(left, right), emptySet(), setOf(left)
+        ))
     }
 
     @Test
-    fun `connected without streaming or selected route is not reported as active`() {
-        assertTrue(
-            SharedRouteSelectionPlanner.hasActiveOutput(
-                hasAudioOutput = false,
-                isSelectedMediaRoute = true,
-                isA2dpStreaming = false
-            )
-        )
-        assertFalse(
-            SharedRouteSelectionPlanner.hasActiveOutput(
-                hasAudioOutput = false,
-                isSelectedMediaRoute = false,
-                isA2dpStreaming = false
-            )
-        )
+    fun `one speaker in each source does not prove a shared route`() {
+        val left = EndpointId("AG-04")
+        val right = EndpointId("SP600")
+        assertFalse(SharedRouteSelectionPlanner.hasCommonEvidence(
+            setOf(left, right), setOf(left), setOf(right), setOf(right)
+        ))
     }
 
     @Test

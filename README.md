@@ -84,6 +84,14 @@ Os APKs instaláveis são gerados em:
 
 ---
 
+## Distribuição beta e atualização
+
+O [portal do SLT Audio Hub](https://softwares.smellsliketech.com.br/apps/slt-audio-hub/) disponibiliza o app e o receptor opcional. A aba **Sobre** verifica a versão publicada pelo `versionCode` e abre o download oficial quando há uma atualização.
+
+Para uma nova beta, incremente o `versionCode` dos dois APKs, execute as verificações deste repositório e assine os APKs de release com a mesma identidade da versão distribuída. Nomeie os assets `SLT-Audio-Hub-<versão>-build-<versionCode>.apk` e `SLT-Audio-Hub-Receiver-<versão>-build-<versionCode>.apk`. Inclua `SHA256SUMS.txt` na release pública, então atualize a tag promovida no catálogo do portal.
+
+---
+
 ## Documentação complementar
 
 - [Especificação estrutural v2.0](SLT_Audio_Hub_Especificacao_Implementacao_v2.md)
