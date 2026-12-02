@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "br.com.smellsliketech.audiohub.receiver"
-        minSdk = 31
+        minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.0-beta.1"
+        versionCode = 7
+        versionName = "0.5.0-beta.1"
     }
 
     buildFeatures {
@@ -40,8 +40,8 @@ android {
 }
 
 dependencies {
-    implementation(project(":core:model"))
-    implementation(project(":audio:backend-network"))
+    implementation(project(":audio:lan-core"))
+    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

@@ -33,9 +33,22 @@ Disponível quando o grupo possui isolamento físico verificado (`G2`):
 - **Pan Travel, Center Flow, Orbit e Manual:** ajuste período (`2 s` a `60 s`), intensidade (`0%` a `100%`) ou escolha presets como *Slow Wave*, *Stereo River*, *Fast Pulse* e *Wide Drift*.
 - Caso o grupo não possua saídas isoladas (`G2`), o painel informa claramente que o efeito operará apenas como **Efeito estéreo local** no player interno.
 
-## 5. Expansão com SLT Receiver (Wi-Fi LAN opcional)
-Quando uma combinação de caixas Bluetooth não permitir controle individual de atraso/canais no mesmo celular, instale o APK complementar **SLT Receiver** em um segundo aparelho Android conectado a uma das caixas na mesma rede Wi‑Fi local, pareie com código autenticado de sessão e utilize o modo `WIFI_RECEIVER` / `HYBRID`.
+## 5. Multicaixas Wi-Fi (várias caixas com controle por caixa)
+O Android não deixa um app comum enviar áudio para duas caixas Bluetooth clássicas (A2DP/SBC) ao mesmo tempo. Por isso, o modo **Multicaixas** usa a rede Wi-Fi: cada caixa extra fica conectada por Bluetooth a outro aparelho Android, que roda o app **SLT Receiver**.
 
+1. Conecte uma caixa Bluetooth ao celular principal (ela toca pela aba **Este celular**).
+2. Em cada outra caixa, use um Android 8 ou mais novo (um celular antigo serve) com o **SLT Receiver** instalado e conecte a caixa por Bluetooth a ele.
+3. Coloque todos no mesmo Wi-Fi. No SLT Receiver, toque em **Iniciar**. A tela mostra o endereço do aparelho e um código de 6 dígitos.
+4. No SLT Audio Hub, abra **Multicaixas**. Os receptores da rede aparecem em **Encontrados na rede**; toque em um (ou digite o endereço), informe o código e toque em **Adicionar**.
+5. Em **Escolher músicas**, selecione arquivos do aparelho (MP3, M4A, FLAC, OGG, WAV) e toque em **Tocar**.
+6. Cada caixa tem: liga/desliga, **Volume**, **Mudo**, **Solo**, canal (**Estéreo**, **L**, **R**, **Mono**), **Atraso** (0 a 1000 ms) e **Equalizador** de 3 bandas (graves 120 Hz, médios 1 kHz, agudos 8 kHz, ±12 dB). Os atalhos **Estéreo L/R**, **Todas em estéreo** e **Zerar EQ** ajustam todas de uma vez.
+7. O áudio sai sincronizado pela rede (relógio estilo NTP e correção contínua de deriva). Cada caixa Bluetooth tem um atraso próprio de rádio; se uma estiver adiantada, aumente o **Atraso** dela até o som ficar alinhado.
+
+Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um aparelho Android. O modo toca arquivos locais; apps de streaming protegidos (Spotify, YouTube) não permitem que outro app redistribua o áudio. O tráfego é cifrado (AES-256-GCM) e fica restrito à rede local.
+
+### Compartilhar áudio da HyperOS e Auracast
+- O **Compartilhar áudio** da HyperOS pode espelhar a mesma música em até duas caixas, sem EQ ou canal por caixa. Se tocar só em uma, a limitação é do sistema com aquela combinação de caixas, e o app não consegue contornar.
+- O POCO X7 Pro declara suporte a **LC3 e Auracast** (LE Audio). O Auracast só é recebido por caixas e fones LE Audio/Auracast; caixas clássicas que aparecem com **SBC** não recebem. A transmissão Auracast é iniciada pelo próprio sistema, não por apps comuns.
 
 ## Sobre e atualização
 

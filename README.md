@@ -20,6 +20,12 @@ Diferente de utilitários que prometem roteamento universal impossível no Andro
 
 ---
 
+## Multicaixas Wi-Fi (novo na 0.5.0-beta.1)
+
+Caixas Bluetooth clássicas (SBC/A2DP) não podem receber áudio de um app comum ao mesmo tempo: o Android reserva o envio para vários dispositivos a apps de sistema. A aba **Multicaixas** resolve isso pela rede: o celular principal toca na caixa conectada a ele e envia a mesma música, sincronizada e cifrada, para outros Androids com o **SLT Receiver**, cada um ligado por Bluetooth a uma caixa. Cada caixa tem volume, mudo, solo, canal (Estéreo/L/R/Mono), atraso e EQ de 3 bandas próprios, sem limite fixo de caixas. Veja o [manual](docs/MANUAL_PT_BR.md#5-multicaixas-wi-fi-várias-caixas-com-controle-por-caixa).
+
+---
+
 ## Estrutura do repositório
 
 ```text
@@ -32,7 +38,8 @@ slt-audio-hub/
   audio/backend-native/      # Backends OEM_SHARED e APP_SINGLE (Media3 ExoPlayer + validação real de rota)
   audio/backend-fanout/      # Backend APP_FANOUT (N sinks, verificador T5–T8, ring buffers limitados)
   audio/backend-le/          # Backend LE_SHARED (APIs públicas Android 13+/14+ LE Audio / Broadcast)
-  audio/backend-network/     # Backend WIFI_RECEIVER / HYBRID (sessão LAN autenticada, clock sync, jitter buffer)
+  audio/lan-core/            # Multicaixas Wi-Fi: protocolo LAN cifrado, relógio, DSP por caixa, player agendado, NSD (minSdk 24)
+  audio/backend-network/     # Contratos legados WIFI_RECEIVER / HYBRID sobre o lan-core
   feature/diagnostics/       # Diagnóstico P0, matriz experimental T0–T10, gates G0–G5 e relatórios JSON/MD
   feature/groups/            # Descoberta, assistente de compartilhamento OEM e gestão de grupos de caixas
   feature/player/            # Player local via SAF + Media3, controle de sessão e captura autorizada opt-in

@@ -8,6 +8,7 @@ class HubNavigationTabsTest {
     fun `all navigation sections including About and Sound Check are exposed`() {
         val expected = listOf(
             "Início",
+            "Multicaixas",
             "Caixas",
             "Sincronia",
             "Canais",
