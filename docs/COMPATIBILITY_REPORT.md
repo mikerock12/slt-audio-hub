@@ -1,7 +1,7 @@
 # Relatório de Compatibilidade — SLT Audio Hub
 
 **Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
-**Revisão:** 2.0 / `0.4.0-beta.1` — 2026-12-01
+**Revisão:** 2.0 / `0.5.0-beta.1` — 2026-12-02
 
 ---
 
@@ -40,3 +40,11 @@
 Nos prints, o seletor de mídia alterna a saída entre AG-04 e SP600. Em outra captura, a HyperOS mostra SP600 como **Ativo** e AG-04 como **Compartilhando áudio**. Esses estados indicam o que o sistema reportava naquele momento, sem evidência do som em ambas.
 
 Desde a beta 0.4.0, **Caixas** usa uma única ação de grupo e preserva a rota atual. O Android pode adicionar rotas marcadas como selecionáveis. Nos demais casos, a ação abre as configurações Bluetooth para o compartilhamento nativo. O app consulta os destinos previstos para mídia em Android 13+, a sessão do MediaRouter2 e o streaming A2DP. Esses sinais são apenas reportados. Para indicar as caixas juntas, uma única fonte de evidência precisa cobrir todas as caixas consultadas. O teste acústico `T1/T2` desta beta permanece `NOT_TESTED`.
+
+
+## Multicaixas Wi-Fi (0.5.0-beta.1)
+
+- **Por que Wi-Fi:** no Android público, enviar o mesmo fluxo para vários dispositivos ao mesmo tempo (`setPreferredDevicesForStrategy`) é API de sistema, restrita a apps privilegiados ([AOSP — Combined audio device routing](https://source.android.com/docs/core/audio/combined-audio-routing)). Um app comum não consegue tocar em duas caixas A2DP clássicas simultaneamente.
+- **POCO X7 Pro:** a [FAQ da Xiaomi](https://www.mi.com/global/support/faq/details/KA-529604/) confirma LC3 e Auracast. Auracast só é recebido por dispositivos LE Audio; AG-04 e SP600 aparecem com **SBC** nas configurações (Bluetooth clássico), portanto não recebem Auracast. A versão "Bluetooth 6.0" aparece apenas em fontes de terceiros ("5.4/6.0" no GSMArena).
+- **Compartilhar áudio (HyperOS):** espelhamento feito pelo sistema, até duas caixas, sem controle individual. O caso relatado (AG-04 "Compartilhando áudio", SP600 "Ativo", som em só uma) é comportamento do sistema; o app não tem API para corrigi-lo.
+- **O que o modo Multicaixas entrega:** N caixas, cada uma ligada por Bluetooth a um Android com SLT Receiver na mesma LAN; volume, mudo, solo, canal (Estéreo/L/R/Mono), atraso 0–1000 ms e EQ 3 bandas independentes. Testes JVM cobrem protocolo, cifra, relógio, DSP e troca real emissor↔receptor em loopback. **Reprodução física em bancada: `NOT_TESTED`.**

@@ -64,7 +64,6 @@ fun GroupsScreen(
     modifier: Modifier = Modifier
 ) {
     var groupName by rememberSaveable { mutableStateOf(activeGroup?.name ?: "Sala Principal") }
-    var lanReceiverLabel by rememberSaveable { mutableStateOf("SLT Receiver Secundário (LAN)") }
     var showOfflineSaved by rememberSaveable { mutableStateOf(false) }
 
     val connectedSpeakers = discoveredSpeakers.filter { it.isConnected }
@@ -132,7 +131,7 @@ fun GroupsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Para tocar a mesma música nas caixas, use Compartilhar áudio no Bluetooth da HyperOS. Preserve a saída principal e inicie a reprodução para conferir as duas caixas.",
+                            text = "O Compartilhar áudio da HyperOS pode espelhar a mesma música em até duas caixas. Quem decide se funciona com cada caixa é o sistema, e não há EQ nem canal separado por caixa. Se tocar só em uma, use a aba Multicaixas.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -170,7 +169,7 @@ fun GroupsScreen(
 
                     if (connectedSpeakers.isEmpty()) {
                         Text(
-                            text = "Nenhuma caixa Bluetooth conectada agora. Conecte suas caixas no Bluetooth do celular ou adicione um SLT Receiver LAN.",
+                            text = "Nenhuma caixa Bluetooth conectada agora. Conecte suas caixas no Bluetooth do celular ou use a aba Multicaixas com o SLT Receiver.",
                             style = MaterialTheme.typography.bodySmall
                         )
                     } else {
@@ -205,9 +204,6 @@ fun GroupsScreen(
                         OutlinedButton(onClick = onOpenBluetoothSettings) {
                             Text("Configurações Bluetooth")
                         }
-                        OutlinedButton(onClick = { onAddLanReceiverEndpoint(lanReceiverLabel) }) {
-                            Text("+ Adicionar SLT Receiver (LAN)")
-                        }
                         OutlinedButton(onClick = onAddSimulatedBenchPairForDemo) {
                             Text("+ Fixture Virtual (Simulação)")
                         }
@@ -237,12 +233,10 @@ fun GroupsScreen(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = lanReceiverLabel,
-                        onValueChange = { lanReceiverLabel = it },
-                        label = { Text("Nome do SLT Receiver LAN opcional") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "Para tocar em várias caixas com volume, EQ e canal independentes, use a aba Multicaixas " +
+                            "(Wi-Fi com SLT Receiver).",
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
