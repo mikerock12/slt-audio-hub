@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -100,6 +101,18 @@ class PlatformAudioInspector(private val context: Context) {
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val mediaRouter2: MediaRouter2? = runCatching { MediaRouter2.getInstance(appContext) }.getOrNull()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val mediaAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
+    private var a2dpStreamingEndpoints = emptySet<EndpointId>()
+    private var mediaPolicyEndpoints = emptySet<EndpointId>()
+    private var selectedMediaEndpoints = emptySet<EndpointId>()
+
+    fun hasReportedSharedPlayback(targets: Set<EndpointId>): Boolean =
+        SharedRouteSelectionPlanner.hasCommonEvidence(
+            targets, a2dpStreamingEndpoints, mediaPolicyEndpoints, selectedMediaEndpoints
+        )
 
     private val routeGenerationCounter = AtomicLong(1L)
     private val mediaRouteByEndpoint = ConcurrentHashMap<EndpointId, MediaRoute2Info>()
@@ -153,7 +166,12 @@ class PlatformAudioInspector(private val context: Context) {
     private val bluetoothStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            bumpRouteGenerationAndRefresh("BT:$action")
+            // Read the actual profile rather than trusting extras supplied by a broadcast.
+            if (action == BluetoothA2dp.ACTION_PLAYING_STATE_CHANGED) {
+                refreshSnapshot("BT:A2DP playback")
+            } else {
+                bumpRouteGenerationAndRefresh("BT:$action")
+            }
         }
     }
 
@@ -242,16 +260,14 @@ class PlatformAudioInspector(private val context: Context) {
             addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                addAction("android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED")
-            }
         }
         runCatching {
+            // The Bluetooth service can run under a different UID from system_server.
             ContextCompat.registerReceiver(
                 appContext,
                 bluetoothStateReceiver,
                 filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
+                ContextCompat.RECEIVER_EXPORTED
             )
         }
     }
@@ -321,17 +337,10 @@ class PlatformAudioInspector(private val context: Context) {
         if (endpointIds.isEmpty()) return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
         val router = mediaRouter2 ?: return SharedRouteSelectionStatus.ROUTER_UNAVAILABLE
 
-        val targetRoutes = endpointIds.map { endpointId ->
-            mediaRouteByEndpoint[endpointId] ?: run {
-                val speaker = _speakers.value.firstOrNull { it.id == endpointId }
-                    ?: return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
-                val targetKey = SpeakerNameSanitizer.canonicalKey(speaker.aliasName)
-                collectExternalMediaRoutes().first.firstOrNull {
-                    SpeakerNameSanitizer.canonicalKey(it.name?.toString()) == targetKey
-                } ?: return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
-            }
+        val targetRouteIds = endpointIds.map { endpointId ->
+            mediaRouteByEndpoint[endpointId]?.id ?: return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
         }
-        val targetRouteIds = targetRoutes.map { it.id }
+        if (targetRouteIds.distinct().size != endpointIds.size) return SharedRouteSelectionStatus.ROUTE_NOT_FOUND
         val sysCtrl = runCatching { router.systemController }.getOrNull()
             ?: return SharedRouteSelectionStatus.ROUTER_UNAVAILABLE
         val selectedIds = sysCtrl.selectedRoutes.map { it.id }.toSet()
@@ -517,7 +526,16 @@ class PlatformAudioInspector(private val context: Context) {
         }
 
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isSink }
-        val activeBtOutputs = outputs.filter {
+        val mediaOutputIds = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { audioManager.getAudioDevicesForAttributes(mediaAttributes).map { it.id }.toSet() }
+                .getOrDefault(emptySet())
+        } else {
+            emptySet()
+        }
+        val streamingEndpoints = mutableSetOf<EndpointId>()
+        val policyEndpoints = mutableSetOf<EndpointId>()
+        val selectedEndpoints = mutableSetOf<EndpointId>()
+        val connectedBtOutputs = outputs.filter {
             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                 it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                 it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
@@ -581,22 +599,27 @@ class PlatformAudioInspector(private val context: Context) {
             val allKnownBt = (bonded + extraConnectedDevices).distinctBy {
                 runCatching { it.address }.getOrNull()?.uppercase() ?: it.hashCode().toString()
             }
+            val aliases = allKnownBt.associateWith { device ->
+                SpeakerNameSanitizer.clean(runCatching { device.alias ?: device.name }.getOrNull())
+            }
+            val aliasCounts = aliases.values.groupingBy { SpeakerNameSanitizer.canonicalKey(it) }.eachCount()
             for (bt in allKnownBt) {
                 val rawAddr = runCatching { bt.address }.getOrNull()
                 val upperAddr = rawAddr?.uppercase()
-                val rawName = runCatching { bt.alias ?: bt.name }.getOrNull()
-                val cleanName = SpeakerNameSanitizer.clean(rawName).ifBlank { "Caixa Bluetooth" }
+                val cleanName = aliases.getValue(bt).ifBlank { "Caixa Bluetooth" }
                 val cleanKey = SpeakerNameSanitizer.canonicalKey(cleanName)
-
-                val matchingAudioOut = activeBtOutputs.firstOrNull { out ->
-                    val outAddr = out.addressIfAvailable()
-                    (!rawAddr.isNullOrBlank() && outAddr.equals(rawAddr, ignoreCase = true)) ||
-                        SpeakerNameSanitizer.canonicalKey(out.productName?.toString()) == cleanKey
+                val aliasIsUnique = aliasCounts[cleanKey] == 1
+                val matchingAudioOut = connectedBtOutputs.firstOrNull {
+                    upperAddr != null && it.addressIfAvailable().equals(upperAddr, ignoreCase = true)
+                } ?: connectedBtOutputs.singleOrNull {
+                    aliasIsUnique && it.addressIfAvailable().isNullOrBlank() &&
+                        SpeakerNameSanitizer.canonicalKey(it.productName?.toString()) == cleanKey
                 }
-                val matchingMediaRoute = externalMediaRoutes.firstOrNull { mr ->
-                    val mrMac = extractMacFromRouteId(mr.id)
-                    (!upperAddr.isNullOrBlank() && mrMac != null && mrMac.equals(upperAddr, ignoreCase = true)) ||
-                        SpeakerNameSanitizer.canonicalKey(mr.name?.toString()) == cleanKey
+                val matchingMediaRoute = externalMediaRoutes.firstOrNull {
+                    upperAddr != null && extractMacFromRouteId(it.id) == upperAddr
+                } ?: externalMediaRoutes.singleOrNull {
+                    aliasIsUnique && extractMacFromRouteId(it.id) == null &&
+                        SpeakerNameSanitizer.canonicalKey(it.name?.toString()) == cleanKey
                 }
 
                 matchingAudioOut?.let { matchedAudioDeviceIds += it.id }
@@ -606,11 +629,9 @@ class PlatformAudioInspector(private val context: Context) {
                 val inLe = upperAddr != null && upperAddr in leConnectedAddresses
                 val isConnectedProfileOrRoute = inA2dp || inLe || matchingAudioOut != null || matchingMediaRoute != null
                 val isA2dpStreaming = upperAddr != null && upperAddr in a2dpPlayingAddresses
-                val isActiveRoute = SharedRouteSelectionPlanner.hasActiveOutput(
-                    hasAudioOutput = matchingAudioOut != null,
-                    isSelectedMediaRoute = matchingMediaRoute != null && matchingMediaRoute.id in selectedMediaRouteIds,
-                    isA2dpStreaming = isA2dpStreaming
-                )
+                val routesMedia = matchingAudioOut?.id in mediaOutputIds
+                val selectedForMedia = matchingMediaRoute?.id in selectedMediaRouteIds
+                val isActiveRoute = routesMedia || selectedForMedia || isA2dpStreaming
 
                 val transport = when {
                     matchingAudioOut?.type == AudioDeviceInfo.TYPE_BLE_BROADCAST -> TransportKind.AURACAST_BROADCAST
@@ -622,11 +643,14 @@ class PlatformAudioInspector(private val context: Context) {
                 }
                 val statusLabel = when {
                     isA2dpStreaming -> "Conectada · Reproduzindo via A2DP (estado reportado pelo Bluetooth)"
-                    isActiveRoute -> "Conectada · Rota Ativa"
+                    isActiveRoute -> "Conectada · Rota de mídia reportada"
                     isConnectedProfileOrRoute -> "Conectada no Bluetooth (sem reprodução/rota ativa reportada)"
                     else -> "Salva (Desconectada)"
                 }
                 val id = stableLocalId(cleanName, rawAddr, matchingAudioOut?.id ?: 0)
+                if (isA2dpStreaming) streamingEndpoints += id
+                if (routesMedia) policyEndpoints += id
+                if (selectedForMedia) selectedEndpoints += id
                 if (matchingMediaRoute != null) {
                     mediaRouteByEndpoint[id] = matchingMediaRoute
                 }
@@ -652,26 +676,22 @@ class PlatformAudioInspector(private val context: Context) {
             val cleanKey = SpeakerNameSanitizer.canonicalKey(cleanName)
             val mrMac = extractMacFromRouteId(mr.id)
 
-            val matchingAudioOut = activeBtOutputs.firstOrNull { out ->
+            val matchingAudioOut = connectedBtOutputs.singleOrNull { out ->
                 out.id !in matchedAudioDeviceIds && (
-                    (!mrMac.isNullOrBlank() && out.addressIfAvailable().equals(mrMac, ignoreCase = true)) ||
-                        SpeakerNameSanitizer.canonicalKey(out.productName?.toString()) == cleanKey
+                    (mrMac != null && out.addressIfAvailable().equals(mrMac, ignoreCase = true)) ||
+                        (mrMac == null && SpeakerNameSanitizer.canonicalKey(out.productName?.toString()) == cleanKey)
                     )
             }
             matchingAudioOut?.let { matchedAudioDeviceIds += it.id }
 
             val effectiveAddr = mrMac ?: matchingAudioOut?.addressIfAvailable()
             val id = stableLocalId(cleanName, effectiveAddr, matchingAudioOut?.id ?: mr.id.hashCode())
-            if (discoveredSpeakers.any {
-                    it.id == id || SpeakerNameSanitizer.canonicalKey(it.aliasName) == cleanKey
-                }
-            ) {
-                discoveredSpeakers.firstOrNull { SpeakerNameSanitizer.canonicalKey(it.aliasName) == cleanKey }
-                    ?.let { existing -> mediaRouteByEndpoint[existing.id] = mr }
-                continue
-            }
-
-            val isActiveRoute = matchingAudioOut != null || mr.id in selectedMediaRouteIds
+            if (discoveredSpeakers.any { it.id == id }) continue
+            val routesMedia = matchingAudioOut?.id in mediaOutputIds
+            val selectedForMedia = mr.id in selectedMediaRouteIds
+            if (routesMedia) policyEndpoints += id
+            if (selectedForMedia) selectedEndpoints += id
+            val isActiveRoute = routesMedia || selectedForMedia
             val transport = if (isLeAudioMediaRoute(mr) ||
                 matchingAudioOut?.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
                 matchingAudioOut?.type == AudioDeviceInfo.TYPE_BLE_HEADSET
@@ -692,26 +712,22 @@ class PlatformAudioInspector(private val context: Context) {
                 androidAudioDeviceId = matchingAudioOut?.id,
                 reportedCodec = if (transport == TransportKind.BLUETOOTH_LE_AUDIO) "LC3 (LE Audio)" else "Bluetooth A2DP",
                 connectionStatusLabelPt = if (isActiveRoute) {
-                    "Conectada · Rota Ativa"
+                    "Conectada · Rota de mídia reportada"
                 } else {
                     "Conectada no Bluetooth (sem reprodução/rota ativa reportada)"
                 }
             )
         }
 
-        // 3) Tertiary source: any remaining active AudioManager Bluetooth output sink
-        for (out in activeBtOutputs) {
+        // 3) Remaining Bluetooth outputs enumerated by AudioManager.
+        for (out in connectedBtOutputs) {
             if (out.id in matchedAudioDeviceIds) continue
             val cleanName = SpeakerNameSanitizer.clean(out.productName?.toString())
                 .ifBlank { "Saída Bluetooth #${out.id}" }
-            val cleanKey = SpeakerNameSanitizer.canonicalKey(cleanName)
             val id = stableLocalId(cleanName, out.addressIfAvailable(), out.id)
-            if (discoveredSpeakers.none {
-                    it.id == id ||
-                        it.androidAudioDeviceId == out.id ||
-                        SpeakerNameSanitizer.canonicalKey(it.aliasName) == cleanKey
-                }
-            ) {
+            if (discoveredSpeakers.none { it.id == id || it.androidAudioDeviceId == out.id }) {
+                val routesMedia = out.id in mediaOutputIds
+                if (routesMedia) policyEndpoints += id
                 val transport = if (out.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) {
                     TransportKind.BLUETOOTH_A2DP
                 } else {
@@ -724,10 +740,14 @@ class PlatformAudioInspector(private val context: Context) {
                     redactedAddress = RedactionPolicy.redactMacAddress(out.addressIfAvailable(), redact = true),
                     isBonded = true,
                     isConnected = true,
-                    isActiveOutputRoute = true,
+                    isActiveOutputRoute = routesMedia,
                     androidAudioDeviceId = out.id,
                     reportedCodec = if (transport == TransportKind.BLUETOOTH_LE_AUDIO) "LC3 (LE Audio)" else "Bluetooth A2DP",
-                    connectionStatusLabelPt = "Conectada · Rota Ativa"
+                    connectionStatusLabelPt = if (routesMedia) {
+                        "Conectada · Rota de mídia reportada"
+                    } else {
+                        "Conectada · Sem rota de mídia reportada"
+                    }
                 )
             }
         }
@@ -737,6 +757,9 @@ class PlatformAudioInspector(private val context: Context) {
                 .thenByDescending { it.isConnected }
                 .thenBy { it.aliasName.lowercase() }
         )
+        a2dpStreamingEndpoints = streamingEndpoints
+        mediaPolicyEndpoints = policyEndpoints
+        selectedMediaEndpoints = selectedEndpoints
         _speakers.value = sortedSpeakers
 
         val connectedCount = sortedSpeakers.count { it.isConnected }

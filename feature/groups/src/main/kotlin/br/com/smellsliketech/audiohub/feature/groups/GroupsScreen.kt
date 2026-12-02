@@ -36,6 +36,7 @@ import br.com.smellsliketech.audiohub.core.model.CapabilitySnapshot
 import br.com.smellsliketech.audiohub.core.model.EndpointId
 import br.com.smellsliketech.audiohub.core.model.SpeakerDevice
 import br.com.smellsliketech.audiohub.core.model.SpeakerGroup
+import br.com.smellsliketech.audiohub.core.model.TransportKind
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -50,8 +51,8 @@ fun GroupsScreen(
     onRequestBtPermission: () -> Unit,
     onToggleSpeakerSelection: (EndpointId) -> Unit,
     onSelectAllConnectedSpeakers: () -> Unit,
-    onAddSpeakerToSharedPlayback: (EndpointId) -> Unit,
-    onTryDualAudioMultiRoute: () -> Unit,
+    sharingMessage: String,
+    onRequestGroupSharing: () -> Unit,
     onSelectBackend: (BackendKind) -> Unit,
     onAddSimulatedBenchPairForDemo: () -> Unit,
     onAddLanReceiverEndpoint: (String) -> Unit,
@@ -67,6 +68,11 @@ fun GroupsScreen(
     var showOfflineSaved by rememberSaveable { mutableStateOf(false) }
 
     val connectedSpeakers = discoveredSpeakers.filter { it.isConnected }
+    val bluetoothSpeakers = connectedSpeakers.filter {
+        it.transport == TransportKind.BLUETOOTH_A2DP ||
+            it.transport == TransportKind.BLUETOOTH_LE_AUDIO ||
+            it.transport == TransportKind.AURACAST_BROADCAST
+    }
     val offlineSpeakers = discoveredSpeakers.filter { !it.isConnected }
     val activeMemberIds = activeGroup?.members?.map { it.endpointId }?.toSet().orEmpty()
     val hasUnincludedConnected = connectedSpeakers.any { it.id !in activeMemberIds }
@@ -85,7 +91,7 @@ fun GroupsScreen(
                 modifier = Modifier.semantics { heading() }
             )
             Text(
-                text = "Todas as caixas conectadas no Bluetooth (A2DP / LE Audio) aparecem no topo, inclusive quando uma está como rota ativa e outra em standby aguardando Saída Dupla.",
+                text = "Marque as caixas que deseja incluir no grupo. O estado ao lado de cada caixa indica o que o sistema informa sobre a reprodução.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -114,7 +120,7 @@ fun GroupsScreen(
             }
         }
 
-        if (connectedSpeakers.size >= 2 && connectedSpeakers.any { !it.isActiveOutputRoute }) {
+        if (bluetoothSpeakers.size >= 2) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -122,20 +128,23 @@ fun GroupsScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "${connectedSpeakers.size} Caixas Conectadas no Bluetooth — Ative a Saída Dupla",
+                            text = "Compartilhamento Bluetooth",
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Nesta ROM, o Seletor de Mídia apenas troca a caixa ativa: não selecione a segunda caixa nele. Use 'Configurar Compartilhar Áudio' e, no Bluetooth, ative 'Compartilhar áudio' na caixa conectada; confirme a segunda caixa quando a HyperOS solicitar. Durante a música, o app verifica o estado A2DP de cada caixa.",
+                            text = "Para tocar a mesma música nas caixas, use Compartilhar áudio no Bluetooth da HyperOS. Preserve a saída principal e inicie a reprodução para conferir as duas caixas.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onTryDualAudioMultiRoute) {
-                                Text("Configurar Compartilhar Áudio (HyperOS)")
+                            Button(onClick = onRequestGroupSharing) {
+                                Text("Verificar ou configurar compartilhamento")
                             }
-                            OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                                Text("Trocar Saída (uma por vez)")
+                            OutlinedButton(onClick = onOpenBluetoothSettings) {
+                                Text("Abrir Bluetooth")
                             }
+                        }
+                        if (sharingMessage.isNotBlank()) {
+                            Text(sharingMessage, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -169,12 +178,7 @@ fun GroupsScreen(
                             SpeakerSelectionRow(
                                 speaker = spk,
                                 checked = spk.id in selectedSpeakerIds,
-                                onToggle = { onToggleSpeakerSelection(spk.id) },
-                                onAddRouteToSharedSession = if (!spk.isActiveOutputRoute) {
-                                    { onAddSpeakerToSharedPlayback(spk.id) }
-                                } else {
-                                    null
-                                }
+                                onToggle = { onToggleSpeakerSelection(spk.id) }
                             )
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -187,8 +191,10 @@ fun GroupsScreen(
                                     }
                                 )
                             }
-                            OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
-                                Text("Trocar Saída (uma por vez)")
+                            if (bluetoothSpeakers.size == 1) {
+                                OutlinedButton(onClick = onOpenMediaOutputSwitcher) {
+                                    Text("Trocar saída de mídia")
+                                }
                             }
                         }
                     }
@@ -329,8 +335,7 @@ fun GroupsScreen(
 private fun SpeakerSelectionRow(
     speaker: SpeakerDevice,
     checked: Boolean,
-    onToggle: () -> Unit,
-    onAddRouteToSharedSession: (() -> Unit)? = null
+    onToggle: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -355,10 +360,6 @@ private fun SpeakerSelectionRow(
                 }
             )
         }
-        if (onAddRouteToSharedSession != null) {
-            OutlinedButton(onClick = onAddRouteToSharedSession) {
-                Text("Configurar Compartilhamento")
-            }
-        }
+
     }
 }
