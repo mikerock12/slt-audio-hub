@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
 
 enum class HubTab(val labelPt: String) {
     HOME("Início"),
+    MULTI("Multicaixas"),
     GROUPS("Caixas"),
     SYNC("Sincronia"),
     CHANNELS("Canais"),
@@ -97,6 +98,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        br.com.smellsliketech.audiohub.multi.MultiSpeakerController.init(applicationContext)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (isActive) {
@@ -324,9 +326,13 @@ fun AudioHubRootApp(
                     onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher,
                     onOpenDiagnostics = { currentTab = HubTab.DIAGNOSTICS },
                     onOpenGroups = { currentTab = HubTab.GROUPS },
+                    onOpenMulti = { currentTab = HubTab.MULTI },
                     onOpenSync = { currentTab = HubTab.SYNC },
                     onOpenSoundCheck = { currentTab = HubTab.SOUND_CHECK },
                     onOpenPlayer = { currentTab = HubTab.PLAYER }
+                )
+                HubTab.MULTI -> br.com.smellsliketech.audiohub.multi.MultiSpeakerScreen(
+                    onOpenBluetoothSettings = onLaunchSystemBluetooth
                 )
                 HubTab.GROUPS -> GroupsScreen(
                     discoveredSpeakers = mergedSpeakers,
@@ -482,6 +488,7 @@ private fun HomeOverviewScreen(
     onOpenMediaOutputSwitcher: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenGroups: () -> Unit,
+    onOpenMulti: () -> Unit,
     onOpenSync: () -> Unit,
     onOpenSoundCheck: () -> Unit,
     onOpenPlayer: () -> Unit
@@ -524,6 +531,23 @@ private fun HomeOverviewScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Várias caixas com controle por caixa", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Use o modo Multicaixas Wi-Fi para tocar em 2, 3, 4 ou mais caixas com volume, EQ, " +
+                            "canal L/R e atraso independentes. Cada caixa extra usa um Android com o SLT Receiver.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(onClick = onOpenMulti) { Text("Abrir Multicaixas") }
+                }
+            }
         }
 
         item {

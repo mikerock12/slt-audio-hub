@@ -1,17 +1,20 @@
 package br.com.smellsliketech.audiohub.receiver
 
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -21,37 +24,37 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import br.com.smellsliketech.audiohub.audio.backend.network.LanScopeValidator
-import br.com.smellsliketech.audiohub.audio.backend.network.LanSessionCipher
-import br.com.smellsliketech.audiohub.audio.backend.network.PlayoutJitterBuffer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.security.SecureRandom
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import br.com.smellsliketech.audiohub.audio.lan.localIpv4Address
+import kotlinx.coroutines.delay
 
 /**
- * Companion SLT Receiver APK (`AH-016`, §12):
- * Receives authenticated LAN `AES-256-GCM` audio frames on opt-in local UDP port 49320,
- * rejects non-LAN IPs and replayed sequence numbers, buffers until playout deadline,
- * and outputs to its local speaker / connected Bluetooth sink.
+ * SLT Receiver: transforma um Android (pode ser um celular antigo) em destino do modo
+ * Multicaixas Wi-Fi. Conecte a caixa Bluetooth a este aparelho, toque em Iniciar e adicione
+ * este receptor no SLT Audio Hub com o código mostrado aqui.
  */
 class ReceiverMainActivity : ComponentActivity() {
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -70,163 +73,99 @@ class ReceiverMainActivity : ComponentActivity() {
 
 @Composable
 private fun ReceiverScreen() {
-    val scope = rememberCoroutineScope()
-    var pairingCode by remember {
-        val rnd = SecureRandom().nextInt(900_000) + 100_000
-        mutableStateOf(rnd.toString())
-    }
-    var sessionId by remember { mutableStateOf("slt-lan-default") }
-    var isListening by remember { mutableStateOf(false) }
-    var acceptedPackets by remember { mutableIntStateOf(0) }
-    var rejectedPackets by remember { mutableIntStateOf(0) }
-    var listenerJob by remember { mutableStateOf<Job?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            listenerJob?.cancel()
+    val context = LocalContext.current
+    val prefs = remember { ReceiverPrefs(context) }
+    val running by ReceiverService.running.collectAsState()
+    val status by ReceiverService.status.collectAsState()
+    var code by remember { mutableStateOf(prefs.pairingCode) }
+    var name by remember { mutableStateOf(prefs.deviceName) }
+    var ip by remember { mutableStateOf(localIpv4Address(context)) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            ip = localIpv4Address(context)
+            delay(1_000)
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        Text("SLT Receiver", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
         Text(
-            text = "SLT Receiver — Receptor LAN Autenticado",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-            text = "Transforma um segundo Android conectado a uma caixa Bluetooth em destino sincronizável (SLT Sync, Channel Studio e Motion Surround) via Wi-Fi local.",
+            "Conecte a caixa Bluetooth a este aparelho. Depois toque em Iniciar e, no SLT Audio Hub, " +
+                "abra Multicaixas e adicione este receptor com o endereço e o código abaixo.",
             style = MaterialTheme.typography.bodyMedium,
             color = Color(0xFFCED4DA)
         )
 
         Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Pareamento Autenticado (AES-256-GCM · Escopo LAN)", fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(
-                    value = sessionId,
-                    onValueChange = { if (!isListening) sessionId = it },
-                    label = { Text("Identificador da Sessão") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = pairingCode,
-                    onValueChange = { if (!isListening) pairingCode = it },
-                    label = { Text("Código de Pareamento (6 dígitos)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Porta UDP local (opt-in): 49320 · Nenhuma porta exposta à internet.")
-                Text("Pacotes autenticados: $acceptedPackets · Rejeitados/Replay: $rejectedPackets")
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        enabled = !isListening && pairingCode.length >= 4,
-                        onClick = {
-                            isListening = true
-                            listenerJob = scope.launch(Dispatchers.IO) {
-                                runLanReceiverLoop(
-                                    pairingCode = pairingCode,
-                                    sessionId = sessionId,
-                                    onAccepted = { acceptedPackets++ },
-                                    onRejected = { rejectedPackets++ }
-                                )
-                            }
-                        }
-                    ) {
-                        Text("Iniciar Recepção (Consentimento Local)")
-                    }
-                    OutlinedButton(
-                        enabled = isListening,
-                        onClick = {
-                            listenerJob?.cancel()
-                            listenerJob = null
-                            isListening = false
-                        }
-                    ) {
-                        Text("Encerrar")
-                    }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Endereço deste aparelho", style = MaterialTheme.typography.labelMedium)
+                Text(ip ?: "Sem Wi-Fi", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("Código de pareamento", style = MaterialTheme.typography.labelMedium)
+                Text(code, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                if (!running) {
+                    OutlinedButton(onClick = { code = prefs.regenerateCode() }) { Text("Gerar novo código") }
                 }
             }
         }
-    }
-}
 
-private suspend fun kotlinx.coroutines.CoroutineScope.runLanReceiverLoop(
-    pairingCode: String,
-    sessionId: String,
-    onAccepted: () -> Unit,
-    onRejected: () -> Unit
-) {
-    val cipher = LanSessionCipher(pairingCode, sessionId)
-    val jitter = PlayoutJitterBuffer(maxFrames = 64)
-    val sampleRate = 48_000
-    val minBuf = AudioTrack.getMinBufferSize(
-        sampleRate,
-        AudioFormat.CHANNEL_OUT_STEREO,
-        AudioFormat.ENCODING_PCM_16BIT
-    ).coerceAtLeast(8192)
+        if (!running) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(40) },
+                label = { Text("Nome que aparece no SLT Audio Hub") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
-    val track = AudioTrack.Builder()
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build()
-        )
-        .setAudioFormat(
-            AudioFormat.Builder()
-                .setSampleRate(sampleRate)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .build()
-        )
-        .setBufferSizeInBytes(minBuf * 2)
-        .setTransferMode(AudioTrack.MODE_STREAM)
-        .build()
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(enabled = !running, onClick = {
+                prefs.deviceName = name
+                ReceiverService.start(context)
+            }) { Text("Iniciar") }
+            OutlinedButton(enabled = running, onClick = { ReceiverService.stop(context) }) { Text("Encerrar") }
+        }
 
-    val socket = DatagramSocket(49320).apply { soTimeout = 400 }
-    val rxBuf = ByteArray(4096)
-    try {
-        track.play()
-        while (isActive) {
-            val pkt = DatagramPacket(rxBuf, rxBuf.size)
-            val received = runCatching {
-                socket.receive(pkt)
-                true
-            }.getOrDefault(false)
-
-            if (received) {
-                val sender = pkt.address
-                if (sender == null || !LanScopeValidator.isAllowedLanAddress(sender)) {
-                    onRejected()
-                    continue
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val receiving = status.lastPacketMs > 0 && nowMs - status.lastPacketMs < 3_000
+                Text(
+                    when {
+                        status.error != null -> status.error!!
+                        !running -> "Parado"
+                        receiving && status.player.isPlaying -> "Tocando"
+                        receiving -> "Conectado ao SLT Audio Hub"
+                        else -> "Aguardando o SLT Audio Hub nesta rede"
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+                status.label?.let { Text("Caixa: $it") }
+                if (running) {
+                    Text("Volume ${status.settings.volumePercent}%${if (status.settings.muted) " (mudo)" else ""} · Canal ${status.settings.channelMode.shortPt} · Atraso ${status.settings.delayMs} ms")
+                    Text(
+                        "Relógio: ${if (status.clockSynced) "sincronizado" else "sincronizando"}" +
+                            (status.rttMs?.let { " · rede ${"%.1f".format(it)} ms" } ?: "") +
+                            " · erro ${"%.1f".format(status.player.lastErrorMs)} ms",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("Pacotes: ${status.acceptedPackets} aceitos · ${status.rejectedPackets} recusados", style = MaterialTheme.typography.bodySmall)
                 }
-                val raw = pkt.data.copyOfRange(0, pkt.length)
-                val opened = cipher.openFrameAndCheckReplay(raw)
-                if (opened == null) {
-                    onRejected()
-                    continue
-                }
-                onAccepted()
-                jitter.push(opened)
-            }
-
-            val nowUs = System.nanoTime() / 1_000L
-            while (true) {
-                val ready = jitter.popReady(nowUs) ?: break
-                track.write(ready.pcmPayload, 0, ready.pcmPayload.size)
             }
         }
-    } finally {
-        runCatching { socket.close() }
-        runCatching { track.stop() }
-        runCatching { track.release() }
+
+        Text(
+            "O volume, a equalização, o canal e o atraso desta caixa são ajustados no SLT Audio Hub. " +
+                "Deixe o volume de mídia deste aparelho alto e a tela pode ficar apagada.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFFADB5BD)
+        )
     }
 }

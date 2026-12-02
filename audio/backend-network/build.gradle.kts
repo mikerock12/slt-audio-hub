@@ -23,6 +23,7 @@ android {
 
 dependencies {
     api(project(":audio:engine"))
+    api(project(":audio:lan-core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
