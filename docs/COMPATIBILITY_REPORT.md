@@ -1,7 +1,7 @@
 # Relatório de Compatibilidade — SLT Audio Hub
 
 **Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
-**Revisão:** 2.0 / `0.3.3-beta.1` — 2026-12-01
+**Revisão:** 2.0 / `0.4.0-beta.1` — 2026-12-01
 
 ---
 
@@ -33,3 +33,10 @@
 3. **Apps de streaming (Spotify, YouTube etc.):** funcionam naturalmente no modo `OEM_SHARED` porque o sistema operacional roteia o mix principal. A captura para DSP próprio (`AudioPlaybackCaptureConfiguration`) depende exclusivamente da política `allowAudioPlaybackCapture` do app de origem e de ausência de DRM.
 4. **Adição versus transferência de rota:** a partir de `0.3.2-beta.1`, a saída dupla usa `RoutingController.selectRoute()` e preserva as rotas já selecionadas; `transferTo()` fica restrito a solo/calibração. A API pode ignorar rotas ausentes de `selectableRoutes`, caso em que o app abre o Compartilhar áudio nativo. A confirmação visual é `SUPPORTED_REPORTED`; somente `T1`/`T2` comprovam áudio físico simultâneo.
 5. **Limitação observada na HyperOS:** mesmo com `selectRoute`, a combinação reportada pelo usuário continuou apresentando apenas uma rota selecionável. Em `0.3.3-beta.1`, o app não apresenta esse seletor como Dual Audio e consulta `BluetoothA2dp.isA2dpPlaying()` por dispositivo durante a reprodução. Se a HyperOS compartilha internamente sem expor as duas rotas ao MediaRouter2, o diagnóstico usa o estado A2DP reportado; se o Bluetooth também não reportar reprodução, o app mantém a limitação explícita em vez de anunciar sucesso.
+
+
+## Relato AG-04 e SP600 no POCO X7 Pro
+
+Nos prints, o seletor de mídia alterna a saída entre AG-04 e SP600. Em outra captura, a HyperOS mostra SP600 como **Ativo** e AG-04 como **Compartilhando áudio**. Esses estados indicam o que o sistema reportava naquele momento, sem evidência do som em ambas.
+
+Desde a beta 0.4.0, **Caixas** usa uma única ação de grupo e preserva a rota atual. O Android pode adicionar rotas marcadas como selecionáveis. Nos demais casos, a ação abre as configurações Bluetooth para o compartilhamento nativo. O app consulta os destinos previstos para mídia em Android 13+, a sessão do MediaRouter2 e o streaming A2DP. Esses sinais são apenas reportados. Para indicar as caixas juntas, uma única fonte de evidência precisa cobrir todas as caixas consultadas. O teste acústico `T1/T2` desta beta permanece `NOT_TESTED`.

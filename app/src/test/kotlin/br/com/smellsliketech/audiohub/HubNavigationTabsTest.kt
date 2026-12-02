@@ -5,7 +5,7 @@ import org.junit.Test
 
 class HubNavigationTabsTest {
     @Test
-    fun `all 10 navigation sections including Sound Check and EQ are exposed in primary navigation`() {
+    fun `all navigation sections including About and Sound Check are exposed`() {
         val expected = listOf(
             "Início",
             "Caixas",
@@ -16,7 +16,8 @@ class HubNavigationTabsTest {
             "Player",
             "Perfis",
             "Diagnóstico",
-            "Configurações"
+            "Configurações",
+            "Sobre"
         )
         assertEquals(expected, HubTab.entries.map { it.labelPt })
     }

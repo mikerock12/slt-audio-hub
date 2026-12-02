@@ -1,5 +1,7 @@
 package br.com.smellsliketech.audiohub.core.platform
 
+import br.com.smellsliketech.audiohub.core.model.EndpointId
+
 enum class SharedRouteSelectionStatus {
     REQUESTED,
     ALREADY_SELECTED,
@@ -18,9 +20,12 @@ internal object SharedRouteSelectionPlanner {
         it !in selectedRouteIds && it in selectableRouteIds
     }
 
-    fun hasActiveOutput(
-        hasAudioOutput: Boolean,
-        isSelectedMediaRoute: Boolean,
-        isA2dpStreaming: Boolean
-    ): Boolean = hasAudioOutput || isSelectedMediaRoute || isA2dpStreaming
+    fun hasCommonEvidence(
+        targets: Set<EndpointId>,
+        streaming: Set<EndpointId>,
+        mediaPolicy: Set<EndpointId>,
+        selectedRoutes: Set<EndpointId>
+    ): Boolean = targets.size >= 2 && (
+        streaming.containsAll(targets) || mediaPolicy.containsAll(targets) || selectedRoutes.containsAll(targets)
+    )
 }

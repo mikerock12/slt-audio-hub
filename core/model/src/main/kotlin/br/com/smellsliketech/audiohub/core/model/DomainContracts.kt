@@ -130,7 +130,7 @@ data class SpeakerDevice(
     val reportedCodec: String = "Desconhecido",
     val connectionStatusLabelPt: String = when {
         isActiveOutputRoute -> "Conectada · Rota Ativa"
-        isConnected -> "Conectada no Bluetooth (Standby — ative Saída Dupla)"
+        isConnected -> "Conectada no Bluetooth · Sem rota de mídia reportada"
         else -> "Salva (Desconectada)"
     }
 )
