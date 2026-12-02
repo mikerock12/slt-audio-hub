@@ -4,7 +4,8 @@
 1. Ligue suas caixas Bluetooth e pareie-as normalmente nas configurações do seu **POCO X7 Pro** (ou outro Android 12+).
 2. Abra o **SLT Audio Hub** e conceda a permissão de **Dispositivos próximos (`BLUETOOTH_CONNECT`)** quando solicitado.
 3. Na aba **Caixas**, todas as caixas conectadas no Bluetooth (A2DP / LE Audio) aparecem agrupadas no topo em **Caixas Conectadas Agora**. Toque em **Selecionar Todas Conectadas** e depois em **Configurar Compartilhar Áudio (HyperOS)**. O app tenta adicionar as rotas públicas disponíveis sem transferir a saída atual; se a ROM não expuser essa operação, abrirá o Bluetooth do sistema.
-4. Na HyperOS, abra a primeira caixa conectada pela seta **>** e ative **Compartilhar áudio**; conecte/confirme a segunda caixa quando solicitado. **Não use o Seletor de Mídia para formar o grupo:** na ROM observada ele apenas troca a caixa ativa. Inicie uma música, volte ao SLT Audio Hub e toque em **Atualizar**. O app consulta `BluetoothA2dp.isA2dpPlaying()` em cada caixa, pois o compartilhamento OEM pode não expor ambas as rotas no MediaRouter2. A confirmação de estado na tela não substitui a prova acústica `T1`.
+4. Em **Caixas**, marque as caixas e toque em **Verificar ou configurar compartilhamento**. Se o Android não oferecer adição à rota atual, abra **Compartilhar áudio** nos detalhes de uma caixa em **Configurações Bluetooth**. A HyperOS pode indicar uma caixa como **Ativo** e outra como **Compartilhando áudio**. Preserve a saída principal.
+5. Inicie uma faixa, volte para **Caixas** e confira o som em cada caixa. O app atualiza as rotas ao retornar e usa a política de mídia do Android, o MediaRouter2 e o estado A2DP reportado. A prova acústica `T1` continua necessária para verificar a reprodução simultânea.
 5. Na aba **Player** ou **Início**, toque um arquivo local (SAF) ou ative a chave **Manter Central Ativa em 2º Plano** para abrir **YouTube, Spotify, Deezer** ou qualquer outro player do celular com gerenciamento Bluetooth e EQ/limiter ativos na barra de notificações (sem roubar foco de áudio dos players externos).
 
 > **Botão de Emergência:** em qualquer tela, o botão superior **Parar Áudio** interrompe imediatamente reprodução, teste de som, sinais de calibração e serviço em segundo plano, devolvendo o estado seguro.
@@ -34,3 +35,8 @@ Disponível quando o grupo possui isolamento físico verificado (`G2`):
 
 ## 5. Expansão com SLT Receiver (Wi-Fi LAN opcional)
 Quando uma combinação de caixas Bluetooth não permitir controle individual de atraso/canais no mesmo celular, instale o APK complementar **SLT Receiver** em um segundo aparelho Android conectado a uma das caixas na mesma rede Wi‑Fi local, pareie com código autenticado de sessão e utilize o modo `WIFI_RECEIVER` / `HYBRID`.
+
+
+## Sobre e atualização
+
+Em **Sobre**, confira a versão e o número de build. O app consulta o portal ao abrir e enquanto estiver em primeiro plano. **Verificar agora** repete a consulta. Quando houver um build publicado mais novo, **Baixar atualização** abre o APK no navegador. O instalador do Android confirma a instalação. Para manter os dados, instale por cima do APK assinado com o mesmo certificado.

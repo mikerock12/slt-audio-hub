@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.smellsliketech.audiohub.audio.backend.fanout.AppFanoutBackend
@@ -58,17 +59,16 @@ import br.com.smellsliketech.audiohub.core.platform.PlatformAudioInspector
 import br.com.smellsliketech.audiohub.core.platform.SharedRouteSelectionStatus
 import br.com.smellsliketech.audiohub.feature.calibration.AcousticCalibrationRunner
 import br.com.smellsliketech.audiohub.feature.calibration.CalibrationStatsPlanner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -79,6 +79,30 @@ import java.util.UUID
 class AudioHubViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
+
+    private val _updateState = MutableStateFlow<AppUpdateStatus>(AppUpdateStatus.Idle)
+    val updateState = _updateState.asStateFlow()
+    private var updateJob: Job? = null
+    private var lastUpdateCheckMs: Long? = null
+
+    fun checkForUpdates(force: Boolean = false) {
+        if (updateJob?.isActive == true) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastUpdateCheckMs?.let { now - it < 60_000L } == true) return
+        lastUpdateCheckMs = now
+        val previous = _updateState.value
+        if (force || previous !is AppUpdateStatus.Available) _updateState.value = AppUpdateStatus.Checking
+        updateJob = viewModelScope.launch {
+            _updateState.value = try {
+                AudioHubUpdates.check(BuildConfig.VERSION_CODE)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (previous is AppUpdateStatus.Available) previous else AppUpdateStatus.Unavailable
+            }
+        }
+    }
+
 
     init {
         AudioHubServiceCoordinator.ensureInitialized(appContext)
@@ -154,6 +178,8 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         mutableMapOf<EndpointId, Pair<String, CalibrationStatsPlanner.RobustSummary>>()
     private var calibrationJob: Job? = null
     private var sharedRouteActivationJob: Job? = null
+    private val _sharingMessage = MutableStateFlow("")
+    val sharingMessage = _sharingMessage.asStateFlow()
     private var userManuallyEditedSelection = false
 
     val savedSyncProfiles: StateFlow<List<SyncProfileModel>> = dao.observeSyncProfiles()
@@ -279,94 +305,54 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addSpeakerToSharedPlayback(endpointId: EndpointId) {
-        val name = combinedSpeakers().firstOrNull { it.id == endpointId }?.aliasName ?: "Caixa"
-        val targetIds = preferredSharedRouteTargets() + endpointId
-        requestSharedPlayback(targetIds, appContext, "Adicionando '$name' sem remover a caixa que já está ativa.")
-    }
-
-    fun tryActivateDualAudioRoutes(uiContext: Context) {
-        val targetIds = preferredSharedRouteTargets()
-        if (targetIds.size < 2) {
-            _uiBannerMessage.value = "Conecte e selecione pelo menos duas caixas Bluetooth para ativar a saída dupla."
-            return
-        }
-        requestSharedPlayback(
-            targetIds = targetIds,
-            uiContext = uiContext,
-            pendingMessage = "Solicitando as ${targetIds.size} caixas na mesma sessão de mídia, sem transferir/remover a rota atual."
-        )
-    }
-
-    private fun preferredSharedRouteTargets(): Set<EndpointId> {
-        val connected = combinedSpeakers().filter {
-            it.isConnected && it.transport in setOf(
-                TransportKind.BLUETOOTH_A2DP,
-                TransportKind.BLUETOOTH_LE_AUDIO,
-                TransportKind.AURACAST_BROADCAST
-            )
-        }
-        val selected = connected.filter { it.id in _selectedSpeakerIds.value }
-        return (if (selected.size >= 2) selected else connected).map { it.id }.toSet()
-    }
-
-    private fun requestSharedPlayback(
-        targetIds: Set<EndpointId>,
-        uiContext: Context,
-        pendingMessage: String
-    ) {
+    fun requestGroupSharing(uiContext: Context) {
         sharedRouteActivationJob?.cancel()
-        inspector.refreshSnapshot("Solicitacao de Saida Dupla")
-        val activeTargets = inspector.speakers.value.count { it.id in targetIds && it.isActiveOutputRoute }
-        if (targetIds.size >= 2 && activeTargets == targetIds.size) {
-            _uiBannerMessage.value =
-                "O Android já reporta ${targetIds.size} caixas na mesma sessão. Abra seu player; a prova acústica T1 confirma o som físico."
+        inspector.refreshSnapshot("Solicitação de compartilhamento")
+        val connected = inspector.speakers.value.filter { it.isConnected }
+        val selected = connected.filter { it.id in _selectedSpeakerIds.value }
+        val targets = (if (selected.size >= 2) selected else connected).map { it.id }.toSet()
+        if (targets.size < 2) {
+            _sharingMessage.value = "Conecte pelo menos duas caixas Bluetooth."
             return
         }
 
-        when (inspector.requestSharedPlayback(targetIds)) {
+        if (inspector.hasReportedSharedPlayback(targets)) {
+            _sharingMessage.value = sharedPlaybackReported(targets.size)
+            return
+        }
+
+        when (inspector.requestSharedPlayback(targets)) {
             SharedRouteSelectionStatus.REQUESTED,
             SharedRouteSelectionStatus.ALREADY_SELECTED -> {
-                _uiBannerMessage.value = "$pendingMessage Aguardando confirmação do Android."
-                awaitSharedRouteConfirmation(targetIds, uiContext)
+                _sharingMessage.value = "Consultando as rotas de mídia das caixas selecionadas…"
+                sharedRouteActivationJob = viewModelScope.launch {
+                    repeat(6) {
+                        delay(500L)
+                        inspector.refreshSnapshot("Verificação de compartilhamento")
+                        if (inspector.hasReportedSharedPlayback(targets)) {
+                            _sharingMessage.value = sharedPlaybackReported(targets.size)
+                            return@launch
+                        }
+                    }
+                    _sharingMessage.value = "O Android ainda não reportou as caixas juntas. Use Compartilhar áudio nas configurações Bluetooth e verifique durante a reprodução."
+                }
             }
             SharedRouteSelectionStatus.NOT_SELECTABLE,
             SharedRouteSelectionStatus.ROUTE_NOT_FOUND,
             SharedRouteSelectionStatus.ROUTER_UNAVAILABLE,
-            SharedRouteSelectionStatus.REQUEST_FAILED -> openBluetoothSharingSettings(uiContext)
-        }
-    }
-
-    private fun awaitSharedRouteConfirmation(targetIds: Set<EndpointId>, uiContext: Context) {
-        sharedRouteActivationJob = viewModelScope.launch {
-            val allConfirmed = withTimeoutOrNull(3_000L) {
-                inspector.speakers.first { speakers ->
-                    targetIds.all { id ->
-                        speakers.firstOrNull { it.id == id }?.isActiveOutputRoute == true
-                    }
+            SharedRouteSelectionStatus.REQUEST_FAILED -> {
+                val opened = runCatching { uiContext.startActivity(PermissionHelper.bluetoothSettingsIntent()) }.isSuccess
+                _sharingMessage.value = if (opened) {
+                    "No Bluetooth, veja a seção Compartilhar áudio nos detalhes de uma das caixas. Mantenha a caixa principal ativa e inicie música antes de verificar."
+                } else {
+                    "Abra as configurações Bluetooth do aparelho e procure Compartilhar áudio nos detalhes de uma das caixas."
                 }
-            } != null
-            inspector.refreshSnapshot("Confirmacao de Saida Dupla")
-            val activeCount = inspector.speakers.value.count { it.id in targetIds && it.isActiveOutputRoute }
-            when {
-                allConfirmed || activeCount == targetIds.size -> {
-                    _uiBannerMessage.value =
-                        "O Android confirmou $activeCount caixas na mesma sessão de mídia. Abra Spotify, YouTube, Deezer ou outro player; confirme o áudio físico pelo teste T1."
-                }
-                activeCount >= 2 -> {
-                    _uiBannerMessage.value =
-                        "O Android confirmou $activeCount de ${targetIds.size} caixas selecionadas. O player já pode usar essas rotas; as demais continuam pendentes."
-                }
-                else -> openBluetoothSharingSettings(uiContext)
             }
         }
     }
 
-    private fun openBluetoothSharingSettings(uiContext: Context) {
-        runCatching { uiContext.startActivity(PermissionHelper.bluetoothSettingsIntent()) }
-        _uiBannerMessage.value =
-            "A HyperOS não expôs a multisseleção ao app. No Bluetooth, abra a primeira caixa conectada pela seta '>' e ative 'Compartilhar áudio'; conecte/confirme a segunda quando solicitado. Não use o Seletor de Mídia para isso: ele apenas troca a rota. Inicie uma música, volte e toque em Atualizar."
-    }
+    private fun sharedPlaybackReported(count: Int): String =
+        "O sistema reporta $count caixas na mesma saída de mídia. Com uma música tocando, confirme o som em cada caixa no teste T1."
 
     fun selectAllConnectedSpeakers() {
         val connected = combinedSpeakers().filter { it.isConnected }
@@ -585,15 +571,16 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
 
     fun setSoundCheckSoloEndpoint(endpointId: EndpointId?) {
         soundCheckEngine.setSoloEndpoint(endpointId)
-        if (endpointId != null && inspector.speakers.value.count { it.isActiveOutputRoute } < 2) {
-            // When OS routes 1 Bluetooth speaker at a time, transfer output directly to the soloed speaker
+        val group = _activeGroup.value
+        if (endpointId != null && group?.preferredBackend == BackendKind.APP_SINGLE && group.members.size == 1) {
             inspector.transferToSpeaker(endpointId)
         }
         val label = if (endpointId == null) {
             "Ouvindo todas as caixas do grupo."
         } else {
             val name = _activeGroup.value?.members?.firstOrNull { it.endpointId == endpointId }?.displayName ?: "Caixa"
-            "Modo Solo ativo: ouvindo/comparando '$name'."
+            if (soundCheckState.value.isolatedPerSpeakerActive) "Solo em '$name'."
+            else "Comparando os ajustes de '$name' na saída atual."
         }
         _uiBannerMessage.value = label
     }
@@ -870,15 +857,22 @@ class AudioHubViewModel(application: Application) : AndroidViewModel(application
             stateMachine.transition(OperationalPhase.CALIBRATING, "Calibrando ${member.displayName} (12 sinais)")
 
             val speakerObj = combinedSpeakers().firstOrNull { it.id == member.endpointId }
-            val activeRouteCount = inspector.speakers.value.count { it.isActiveOutputRoute }
-            if (speakerObj != null && speakerObj.isConnected && !speakerObj.isActiveOutputRoute && activeRouteCount < 2) {
+            if (group.preferredBackend == BackendKind.APP_SINGLE && group.members.size == 1 &&
+                speakerObj != null && speakerObj.isConnected && !speakerObj.isActiveOutputRoute
+            ) {
                 if (inspector.transferToSpeaker(member.endpointId)) {
                     delay(850L)
                     inspector.refreshSnapshot("CalibrationRouteSwitch")
                 }
             }
 
-            val devInfoId = combinedSpeakers().firstOrNull { it.id == member.endpointId }?.androidAudioDeviceId
+            val devInfoId = if (group.preferredBackend == BackendKind.APP_SINGLE ||
+                inspector.capabilities.value.isGateG2Passed
+            ) {
+                combinedSpeakers().firstOrNull { it.id == member.endpointId }?.androidAudioDeviceId
+            } else {
+                null
+            }
             val result = calibrationRunner.measureSingleSpeakerTwelveProbes(
                 preferredOutputDeviceId = devInfoId,
                 probeGainDbfs = probeGainDbfs

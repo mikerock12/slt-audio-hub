@@ -5,7 +5,8 @@
 **Data de vigência:** 30/11/2026
 
 ## 1. Coleta, armazenamento e transmissão de dados
-- **Nenhum servidor externo ou telemetria:** o SLT Audio Hub opera 100% localmente no dispositivo do usuário (e opcionalmente em rede local LAN privada quando o usuário ativa manualmente o modo `WIFI_RECEIVER`). Nenhum dado pessoal, histórico musical, endereço MAC ou captura de áudio é enviado para servidores externos.
+- **Consulta de atualização:** o app faz uma requisição HTTPS ao portal Softwares Smells Like Tech para ler a versão pública. A requisição não inclui versão instalada, histórico musical, dados de Bluetooth ou áudio. A comparação é local. O portal recebe a conexão e os metadados HTTP usuais.
+- **Áudio e telemetria:** os arquivos de áudio, grupos, perfis e diagnóstico são tratados localmente. O SLT Receiver usa a rede LAN quando o usuário ativa o modo Wi-Fi. O app não envia telemetria, endereços MAC ou gravações ao portal.
 - **Microfone (`RECORD_AUDIO`):** utilizado **exclusivamente** mediante ação explícita do usuário durante a calibração acústica **SLT Sync** (12 sinais) ou captura autorizada de áudio local. As amostras de microfone permanecem apenas em buffers transitórios de memória RAM pelo tempo estrito do cálculo de correlação cruzada (~segundos) e são descartadas imediatamente ao término ou cancelamento. **Nenhuma gravação de áudio é salva em armazenamento permanente.**
 - **Bluetooth (`BLUETOOTH_CONNECT`):** usado apenas para listar caixas de som pareadas/conectadas, inspecionar rotas de saída de áudio e auxiliar na formação de grupos. O aplicativo **não solicita localização geográfica** para varredura Bluetooth.
 - **Arquivos locais (Storage Access Framework):** o player acessa apenas os arquivos de áudio selecionados explicitamente pelo usuário via seletor nativo do Android, sem solicitar `MANAGE_EXTERNAL_STORAGE`.
