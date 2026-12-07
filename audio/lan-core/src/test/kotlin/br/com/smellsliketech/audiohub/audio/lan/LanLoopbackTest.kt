@@ -47,6 +47,26 @@ class LanLoopbackTest {
     }
 
     @Test
+    fun `sender keeps talking to the receiver after its socket is rebound`() {
+        val receiver = LanReceiverEngine(pairingCode = "135790", deviceName = "Teste JVM")
+        val sender = LanStreamSender()
+        try {
+            receiver.start()
+            sender.setRemotes(listOf(RemoteReceiver("rx-3", "Antes", "127.0.0.1", "135790", true, EndpointSettings())))
+            assertTrue(waitUntil(5_000) { sender.sendConfig(emptyMap()); receiver.status.value.label == "Antes" })
+            // A rede Wi-Fi mudou: o Hub troca de socket e o receptor passa a responder para o novo.
+            sender.rebind(null)
+            sender.setRemotes(listOf(RemoteReceiver("rx-3", "Depois", "127.0.0.1", "135790", true, EndpointSettings())))
+            assertTrue("config não chegou após trocar o socket", waitUntil(5_000) { sender.sendConfig(emptyMap()); receiver.status.value.label == "Depois" })
+            val seenAfter = System.currentTimeMillis()
+            assertTrue("emissor não voltou a ouvir o receptor", waitUntil(5_000) { (sender.status.value["rx-3"]?.lastSeenMs ?: 0L) > seenAfter })
+        } finally {
+            sender.close()
+            receiver.stop()
+        }
+    }
+
+    @Test
     fun `wrong pairing code is rejected`() {
         val receiver = LanReceiverEngine(pairingCode = "111111", deviceName = "Teste JVM")
         val sender = LanStreamSender()

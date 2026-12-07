@@ -33,7 +33,9 @@ data class ReceiverStatus(
  */
 class LanReceiverEngine(
     private val pairingCode: String,
-    private val deviceName: String
+    private val deviceName: String,
+    /** Prende o socket à rede Wi-Fi, para que as respostas não saiam pelos dados móveis. */
+    private val socketBinder: ((DatagramSocket) -> Unit)? = null
 ) {
     private val rxCipher = LanSessionCipher(pairingCode, LanWire.SESSION_ID, LanSessionCipher.DIRECTION_SENDER_TO_RECEIVER)
     private val txCipher = LanSessionCipher(pairingCode, LanWire.SESSION_ID, LanSessionCipher.DIRECTION_RECEIVER_TO_SENDER)
@@ -62,6 +64,7 @@ class LanReceiverEngine(
             DatagramSocket(null).apply {
                 reuseAddress = true
                 soTimeout = 400
+                socketBinder?.let { b -> runCatching { b(this) } }
                 bind(InetSocketAddress(LanWire.RECEIVER_PORT))
             }
         }.getOrElse {
