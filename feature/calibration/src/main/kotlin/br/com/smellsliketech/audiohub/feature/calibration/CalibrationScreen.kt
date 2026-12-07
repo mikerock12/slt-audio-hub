@@ -59,7 +59,9 @@ fun CalibrationScreen(
     onSaveDraftProfile: (String) -> Unit,
     onAdjustManualTrimMs: (EndpointId, Float) -> Unit,
     onOpenMediaOutputSwitcher: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Sincronia das caixas do modo Multicaixas (este celular + caixas Wi-Fi), mostrada no topo. */
+    multiSpeakerContent: @Composable () -> Unit = {}
 ) {
     var envName by rememberSaveable { mutableStateOf("Sala de Estar") }
     var probeGainDbfs by rememberSaveable { mutableFloatStateOf(-24f) }
@@ -83,6 +85,8 @@ fun CalibrationScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+
+        item { multiSpeakerContent() }
 
         item {
             Card(

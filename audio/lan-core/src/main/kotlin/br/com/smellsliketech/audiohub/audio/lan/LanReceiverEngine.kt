@@ -50,6 +50,9 @@ class LanReceiverEngine(
     @Volatile
     private var sender: InetSocketAddress? = null
 
+    @Volatile
+    private var lastAcceptedMs = 0L
+
     private val _status = MutableStateFlow(ReceiverStatus())
     val status: StateFlow<ReceiverStatus> = _status.asStateFlow()
 
@@ -113,6 +116,7 @@ class LanReceiverEngine(
                 continue
             }
             accepted++
+            lastAcceptedMs = System.currentTimeMillis()
             val origin = InetSocketAddress(from, pkt.port)
             if (sender != origin) {
                 // Novo emissor (ou o app foi reaberto): recomeça a sincronia de relógio.
@@ -142,7 +146,7 @@ class LanReceiverEngine(
         val rtt = clock.bestRttUs()
         _status.value = _status.value.copy(
             senderAddress = sender?.address?.hostAddress,
-            lastPacketMs = if (accepted > _status.value.acceptedPackets) System.currentTimeMillis() else _status.value.lastPacketMs,
+            lastPacketMs = lastAcceptedMs,
             acceptedPackets = accepted,
             rejectedPackets = rejected,
             clockSynced = clock.offsetUs() != null,

@@ -305,6 +305,10 @@ fun AudioHubRootApp(
             val mergedSpeakers = (speakers + vm.combinedSpeakers()).distinctBy { it.id }
             val hasBtPermissionNow = permissionCheckTick >= 0 && vm.hasBluetoothPermission()
             val hasMicPermissionNow = permissionCheckTick >= 0 && vm.hasMicPermission()
+            // Nome da caixa Bluetooth que toca neste celular (a saída de mídia ativa), se houver.
+            val localOutputName = mergedSpeakers.firstOrNull {
+                it.isConnected && it.isActiveOutputRoute && it.transport == br.com.smellsliketech.audiohub.core.model.TransportKind.BLUETOOTH_A2DP
+            }?.aliasName ?: mergedSpeakers.firstOrNull { it.isConnected && it.transport == br.com.smellsliketech.audiohub.core.model.TransportKind.BLUETOOTH_A2DP }?.aliasName
             val requestBtPermissionsAction: () -> Unit = {
                 btPermissionLauncher.launch(PermissionHelper.requiredBluetoothPermissions().toTypedArray())
             }
@@ -332,7 +336,8 @@ fun AudioHubRootApp(
                     onOpenPlayer = { currentTab = HubTab.PLAYER }
                 )
                 HubTab.MULTI -> br.com.smellsliketech.audiohub.multi.MultiSpeakerScreen(
-                    onOpenBluetoothSettings = onLaunchSystemBluetooth
+                    onOpenBluetoothSettings = onLaunchSystemBluetooth,
+                    localOutputName = localOutputName
                 )
                 HubTab.GROUPS -> GroupsScreen(
                     discoveredSpeakers = mergedSpeakers,
@@ -354,7 +359,13 @@ fun AudioHubRootApp(
                     onActivateExistingGroup = vm::activateExistingGroup,
                     onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher,
                     onOpenBluetoothSettings = onLaunchSystemBluetooth,
-                    onRefreshSpeakers = vm::refreshRoutes
+                    onRefreshSpeakers = vm::refreshRoutes,
+                    multiSpeakerContent = {
+                        br.com.smellsliketech.audiohub.multi.WifiSpeakersGroupSection(
+                            localOutputName = localOutputName,
+                            onOpenMulti = { currentTab = HubTab.MULTI }
+                        )
+                    }
                 )
                 HubTab.SYNC -> CalibrationScreen(
                     activeGroup = activeGroup,
@@ -378,7 +389,14 @@ fun AudioHubRootApp(
                     onApplyAndValidateDraftProfile = vm::applyAndValidateDraftProfile,
                     onSaveDraftProfile = vm::saveDraftSyncProfile,
                     onAdjustManualTrimMs = vm::adjustDraftManualTrimMs,
-                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher
+                    onOpenMediaOutputSwitcher = onOpenMediaOutputSwitcher,
+                    multiSpeakerContent = {
+                        br.com.smellsliketech.audiohub.multi.WifiSyncSection(
+                            localOutputName = localOutputName,
+                            hasMicPermission = hasMicPermissionNow,
+                            onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                        )
+                    }
                 )
                 HubTab.CHANNELS -> ChannelStudioScreen(
                     activeGroup = activeGroup,

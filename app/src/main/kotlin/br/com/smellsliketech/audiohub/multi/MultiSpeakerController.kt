@@ -1,9 +1,15 @@
 package br.com.smellsliketech.audiohub.multi
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTimestamp
+import android.media.MediaRecorder
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import br.com.smellsliketech.audiohub.audio.lan.AcousticPulse
 import br.com.smellsliketech.audiohub.audio.lan.ChannelMode
 import br.com.smellsliketech.audiohub.audio.lan.DiscoveredReceiver
 import br.com.smellsliketech.audiohub.audio.lan.EndpointSettings
@@ -23,6 +29,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -37,6 +46,24 @@ import org.json.JSONObject
 
 data class PlaylistItem(val uri: String, val title: String)
 
+/** Resultado da medição acústica de uma caixa. */
+data class SyncMeasurement(
+    /** Atraso real da caixa (rede + Bluetooth + caixa), sem o ajuste de atraso. Null se não foi ouvida. */
+    val latencyMs: Float?,
+    val validPulses: Int,
+    val totalPulses: Int,
+    /** Variação entre os pulsos aceitos (máximo − mínimo), em ms. */
+    val spreadMs: Float? = null
+)
+
+data class SyncCalibrationState(
+    val running: Boolean = false,
+    val currentId: String? = null,
+    val progress: String? = null,
+    val results: Map<String, SyncMeasurement> = emptyMap(),
+    val summary: String? = null
+)
+
 data class MultiSpeakerState(
     val localEnabled: Boolean = true,
     val localSettings: EndpointSettings = EndpointSettings(),
@@ -50,7 +77,10 @@ data class MultiSpeakerState(
     val durationMs: Long = 0L,
     val soloId: String? = null,
     val localStats: PlayerStats = PlayerStats(),
-    val message: String? = null
+    val message: String? = null,
+    /** Caixa tocando o som de teste agora (null = nenhuma; "*" = todas juntas). */
+    val testingId: String? = null,
+    val calibration: SyncCalibrationState = SyncCalibrationState()
 )
 
 /**
@@ -64,6 +94,9 @@ object MultiSpeakerController {
     private const val PREFS = "slt_multi_speaker"
     private const val START_LEAD_US = 1_200_000L
     private const val SEND_AHEAD_US = 1_000_000L
+    private const val TEST_LEAD_US = 900_000L
+    private const val MEASURE_LEAD_US = 1_200_000L
+    private const val MIN_VALID_PULSES = 4
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e ->
@@ -285,6 +318,235 @@ object MultiSpeakerController {
 
     fun clearMessage() = _state.update { it.copy(message = null) }
 
+    // ---------- Teste de som e sincronia ----------
+
+    private var testJob: Job? = null
+
+    /** Ajuste fino do atraso de uma caixa, em ms (positivo = mais atraso). */
+    fun nudgeDelay(id: String, deltaMs: Int) {
+        updateSettings(id) { it.copy(delayMs = it.delayMs + deltaMs) }
+    }
+
+    /**
+     * Toca a sequência de estalos de teste só na caixa [id], ou em todas as ativas ao mesmo tempo
+     * quando [id] é null (para conferir a sincronia de ouvido).
+     */
+    fun playTestSound(id: String?) {
+        if (!::appContext.isInitialized) return
+        val targets = if (id == null) reachableEndpointIds() else listOf(id).filter { it in reachableEndpointIds() }
+        if (targets.isEmpty()) {
+            setMessage(
+                if (id == null) "Nenhuma caixa ativa e conectada para testar."
+                else "${labelOf(id)} está desligada ou o SLT Receiver não está conectado."
+            )
+            return
+        }
+        if (_state.value.calibration.running) return
+        pauseForTest()
+        val previous = testJob
+        testJob = scope.launch {
+            previous?.cancelAndJoin()
+            _state.update { it.copy(testingId = id ?: "*") }
+            settingsChanged()
+            try {
+                val train = AcousticPulse.train(amplitude = 0.3f)
+                sendTrain(targets, monotonicNowUs() + TEST_LEAD_US, train)
+                delay(train.durationUs / 1_000L + 300L)
+            } finally {
+                _state.update { it.copy(testingId = null) }
+                settingsChanged()
+            }
+        }
+    }
+
+    /**
+     * Calibra todas as caixas ativas: cada uma toca sozinha 8 estalos, o microfone deste celular
+     * mede quando cada estalo chega e o atraso de cada caixa é ajustado para todas soarem juntas.
+     * Precisa da permissão de microfone.
+     */
+    fun calibrateAll() {
+        if (!::appContext.isInitialized) return
+        if (_state.value.calibration.running) return
+        val targets = reachableEndpointIds()
+        if (targets.size < 2) {
+            setMessage("Para sincronizar, deixe pelo menos duas caixas ativas e conectadas (este celular e um SLT Receiver, por exemplo).")
+            return
+        }
+        pauseForTest()
+        val previous = testJob
+        testJob = scope.launch {
+            previous?.cancelAndJoin()
+            val results = linkedMapOf<String, SyncMeasurement>()
+            val latencies = linkedMapOf<String, Long>()
+            _state.update { it.copy(calibration = SyncCalibrationState(running = true, progress = "Preparando o microfone…")) }
+            try {
+                for ((i, id) in targets.withIndex()) {
+                    _state.update {
+                        it.copy(
+                            testingId = id,
+                            calibration = it.calibration.copy(
+                                currentId = id,
+                                progress = "Medindo ${labelOf(id)} (${i + 1} de ${targets.size}). Fique em silêncio."
+                            )
+                        )
+                    }
+                    settingsChanged()
+                    val m = measureEndpoint(id)
+                    results[id] = m.first
+                    m.second?.let { latencies[id] = it }
+                    _state.update { it.copy(calibration = it.calibration.copy(results = results.toMap())) }
+                    delay(400)
+                }
+                val missing = targets.filter { it !in latencies }
+                val summary = if (latencies.size >= 2) {
+                    val delays = AcousticPulse.alignDelays(latencies)
+                    delays.forEach { (id, ms) -> updateSettings(id) { it.copy(delayMs = ms) } }
+                    "Sincronia aplicada: " + delays.entries.joinToString(", ") { "${labelOf(it.key)} +${it.value} ms" } +
+                        (if (missing.isNotEmpty()) ". Não ouvi: ${missing.joinToString { labelOf(it) }}." else ".")
+                } else {
+                    "Não consegui ouvir caixas suficientes" +
+                        (if (missing.isNotEmpty()) " (${missing.joinToString { labelOf(it) }})" else "") +
+                        ". Aumente o volume, aproxime este celular das caixas e tente de novo em silêncio."
+                }
+                _state.update { it.copy(calibration = it.calibration.copy(summary = summary)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                _state.update { it.copy(calibration = it.calibration.copy(summary = "Permita o uso do microfone para calibrar.")) }
+            } catch (e: Exception) {
+                _state.update { it.copy(calibration = it.calibration.copy(summary = "A calibração falhou: ${e.message ?: e.javaClass.simpleName}")) }
+            } finally {
+                _state.update { it.copy(testingId = null, calibration = it.calibration.copy(running = false, currentId = null, progress = null)) }
+                settingsChanged()
+            }
+        }
+    }
+
+    fun cancelTest() {
+        testJob?.cancel()
+        testJob = null
+        localPlayer.flush()
+        val id = streamId
+        scope.launch { sender?.sendStop(id) }
+    }
+
+    /**
+     * Mede uma caixa: devolve o resumo e o atraso em µs (sem o ajuste atual), ou null se não ouviu.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun measureEndpoint(id: String): Pair<SyncMeasurement, Long?> = coroutineScope {
+        val sr = AcousticPulse.SAMPLE_RATE
+        val train = AcousticPulse.train(sr)
+        val currentDelayUs = effectiveSettings(id).delayMs * 1_000L
+        val totalFrames = ((MEASURE_LEAD_US + train.durationUs + currentDelayUs) * sr / 1_000_000L).toInt() + sr / 2
+        val capture = ShortArray(totalFrames)
+        val record = openRecorder(sr)
+        val ts = AudioTimestamp()
+        var tsOk = false
+        // Estimativa de reserva: o início da gravação é o menor (agora − quadros lidos).
+        var startEstimateUs = Long.MAX_VALUE
+        var scheduledStartUs = 0L
+        try {
+            record.startRecording()
+            var pos = 0
+            var sendJob: Job? = null
+            while (pos < capture.size) {
+                val n = record.read(capture, pos, minOf(960, capture.size - pos))
+                if (n <= 0) break
+                pos += n
+                val now = monotonicNowUs()
+                startEstimateUs = minOf(startEstimateUs, now - pos * 1_000_000L / sr)
+                if (sendJob == null && pos >= sr / 5) {
+                    scheduledStartUs = now + MEASURE_LEAD_US - pos * 1_000_000L / sr
+                    val start = scheduledStartUs
+                    sendJob = launch { sendTrain(listOf(id), start, train) }
+                }
+                if (!tsOk && pos >= sr / 2) {
+                    tsOk = record.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS
+                }
+            }
+            sendJob?.join()
+        } finally {
+            runCatching { record.stop() }
+            record.release()
+        }
+        // Relógio da gravação: quadro f soou em tsUs + (f − tsFrame)/sr.
+        val tsUsable = tsOk && kotlin.math.abs((ts.nanoTime / 1_000L - ts.framePosition * 1_000_000L / sr) - startEstimateUs) < 250_000L
+        val (refFrame, refUs) = if (tsUsable) ts.framePosition to ts.nanoTime / 1_000L else 0L to startEstimateUs
+        fun frameAt(us: Long): Int = (refFrame + (us - refUs) * sr / 1_000_000L).toInt()
+        fun usAt(frame: Int): Long = refUs + (frame - refFrame) * 1_000_000L / sr
+
+        val signal = withContext(Dispatchers.Default) { FloatArray(capture.size) { capture[it] / 32_768f } }
+        val latencies = mutableListOf<Long>()
+        withContext(Dispatchers.Default) {
+            for (k in train.pulseStartFrames.indices) {
+                val expectedUs = scheduledStartUs + train.pulseOffsetUs(k) + currentDelayUs
+                val det = AcousticPulse.detect(
+                    signal,
+                    train.template,
+                    frameAt(expectedUs - AcousticPulse.SEARCH_BEFORE_MS * 1_000L),
+                    frameAt(expectedUs + AcousticPulse.SEARCH_AFTER_MS * 1_000L)
+                ) ?: continue
+                if (det.accepted) latencies += usAt(det.frame) - (scheduledStartUs + train.pulseOffsetUs(k)) - currentDelayUs
+            }
+        }
+        // Descarta pulsos que fogem mais de 5 ms da mediana (eco, ruído).
+        val med = if (latencies.isEmpty()) null else AcousticPulse.median(latencies)
+        val good = if (med == null) emptyList() else latencies.filter { kotlin.math.abs(it - med) <= 5_000L }
+        val total = train.pulseStartFrames.size
+        if (good.size < MIN_VALID_PULSES) {
+            SyncMeasurement(null, good.size, total) to null
+        } else {
+            val final = AcousticPulse.median(good)
+            SyncMeasurement(final / 1_000f, good.size, total, (good.max() - good.min()) / 1_000f) to final
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openRecorder(sr: Int): AudioRecord {
+        val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val size = maxOf(minBuf * 4, sr)
+        for (source in listOf(MediaRecorder.AudioSource.UNPROCESSED, MediaRecorder.AudioSource.MIC)) {
+            val rec = runCatching { AudioRecord(source, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size) }.getOrNull()
+            if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) return rec
+            rec?.release()
+        }
+        throw IllegalStateException("não foi possível abrir o microfone")
+    }
+
+    /** Envia a sequência de teste para as caixas, no ritmo da música (um pouco à frente). */
+    private suspend fun sendTrain(targets: List<String>, startUs: Long, train: AcousticPulse.PulseTrain) {
+        streamId++
+        val id = streamId
+        val fpp = LanWire.FRAMES_PER_PACKET
+        var frame = 0
+        while (frame < train.frames) {
+            val n = minOf(fpp, train.frames - frame)
+            val chunk = train.pcm.copyOfRange(frame * 2, (frame + n) * 2)
+            val playAt = LanWire.playAtUs(startUs, frame.toLong(), train.sampleRate)
+            val wait = playAt - SEND_AHEAD_US - monotonicNowUs()
+            if (wait > 2_000L) delay(wait / 1_000L)
+            currentCoroutineContext().ensureActive()
+            val audio = LanMessage.Audio(id, train.sampleRate, frame.toLong(), chunk)
+            for (t in targets) {
+                if (t == LOCAL_ID) localPlayer.enqueue(audio, playAt) else sender?.sendAudioTo(t, audio, playAt)
+            }
+            frame += n
+        }
+    }
+
+    private fun pauseForTest() {
+        if (_state.value.isPlaying || streamJob?.isActive == true) pause()
+    }
+
+    /** Caixas ativas que podem tocar agora (este celular e receptores conectados). */
+    private fun reachableEndpointIds(): List<String> {
+        val st = _state.value
+        val now = System.currentTimeMillis()
+        return (if (st.localEnabled) listOf(LOCAL_ID) else emptyList()) +
+            st.remotes.filter { it.enabled && st.linkStatus[it.id]?.isOnline(now) == true }.map { it.id }
+    }
+
     // ---------- Internos ----------
 
     private var streamStartUs = 0L
@@ -402,6 +664,8 @@ object MultiSpeakerController {
     private fun effectiveSettings(id: String): EndpointSettings {
         val st = _state.value
         val base = if (id == LOCAL_ID) st.localSettings else st.remotes.firstOrNull { it.id == id }?.settings ?: EndpointSettings()
+        // Durante o teste de uma caixa, ela toca mesmo se estiver no mudo ou fora do solo.
+        if (st.testingId == id || st.testingId == "*") return base.copy(muted = false)
         val soloMuted = st.soloId != null && st.soloId != id
         return if (soloMuted) base.copy(muted = true) else base
     }
