@@ -46,6 +46,11 @@ O Android não deixa um app comum enviar áudio para duas caixas Bluetooth clás
 
 Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um aparelho Android. O modo toca arquivos locais; apps de streaming protegidos (Spotify, YouTube) não permitem que outro app redistribua o áudio. O tráfego é cifrado (AES-256-GCM) e fica restrito à rede local.
 
+### Caixas Wi-Fi nas abas Caixas e Sincronia
+
+- Na aba **Caixas**, o bloco **Caixas tocando juntas** mostra a caixa deste celular e cada caixa Wi-Fi. Cada uma tem volume, mudo, solo, canal (estéreo, L, R ou mono), atraso, equalizador e **Testar som**, que toca estalos só naquela caixa.
+- Na aba **Sincronia**, deixe este celular onde você vai ouvir, em silêncio, e toque **Sincronizar automaticamente**. Cada caixa toca 8 estalos sozinha, o microfone mede quando o som chega e o app aplica o atraso que deixa todas juntas. Depois toque **Tocar estalos em todas**: se ainda ouvir eco, aumente alguns ms o atraso da caixa que soa primeiro.
+
 ### Compartilhar áudio da HyperOS e Auracast
 - O **Compartilhar áudio** da HyperOS pode espelhar a mesma música em até duas caixas, sem EQ ou canal por caixa. Se tocar só em uma, a limitação é do sistema com aquela combinação de caixas, e o app não consegue contornar.
 - O POCO X7 Pro declara suporte a **LC3 e Auracast** (LE Audio). O Auracast só é recebido por caixas e fones LE Audio/Auracast; caixas clássicas que aparecem com **SBC** não recebem. A transmissão Auracast é iniciada pelo próprio sistema, não por apps comuns.
