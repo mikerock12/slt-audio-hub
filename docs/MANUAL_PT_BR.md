@@ -51,6 +51,12 @@ Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um apa
 - Na aba **Caixas**, o bloco **Caixas tocando juntas** mostra a caixa deste celular e cada caixa Wi-Fi. Cada uma tem volume, mudo, solo, canal (estéreo, L, R ou mono), atraso, equalizador e **Testar som**, que toca estalos só naquela caixa.
 - Na aba **Sincronia**, deixe este celular onde você vai ouvir, em silêncio, e toque **Sincronizar automaticamente**. Cada caixa toca 8 estalos sozinha, o microfone mede quando o som chega e o app aplica o atraso que deixa todas juntas. Depois toque **Tocar estalos em todas**: se ainda ouvir eco, aumente alguns ms o atraso da caixa que soa primeiro.
 
+### Se a caixa Wi-Fi não conectar
+
+- Os dois celulares precisam estar no mesmo Wi-Fi. O app usa o Wi-Fi mesmo quando o celular também está com dados móveis ligados.
+- No cartão da caixa, o SLT Audio Hub mostra o endereço deste celular. Ele deve começar igual ao do receptor (por exemplo, 192.168.1.x).
+- Se o SLT Receiver foi reinstalado, o código de 6 dígitos muda. Use **Salvar e reconectar** no cartão da caixa com o código novo. O receptor avisa quando o Hub está chamando com outro código.
+
 ### Compartilhar áudio da HyperOS e Auracast
 - O **Compartilhar áudio** da HyperOS pode espelhar a mesma música em até duas caixas, sem EQ ou canal por caixa. Se tocar só em uma, a limitação é do sistema com aquela combinação de caixas, e o app não consegue contornar.
 - O POCO X7 Pro declara suporte a **LC3 e Auracast** (LE Audio). O Auracast só é recebido por caixas e fones LE Audio/Auracast; caixas clássicas que aparecem com **SBC** não recebem. A transmissão Auracast é iniciada pelo próprio sistema, não por apps comuns.

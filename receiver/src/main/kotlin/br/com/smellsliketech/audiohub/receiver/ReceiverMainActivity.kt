@@ -143,6 +143,8 @@ private fun ReceiverScreen() {
                         !running -> "Parado"
                         receiving && status.player.isPlaying -> "Tocando"
                         receiving -> "Conectado ao SLT Audio Hub"
+                        status.rejectedPackets > 0 && status.acceptedPackets == 0L ->
+                            "O SLT Audio Hub está chamando, mas com outro código. No Hub, corrija o código deste receptor para $code."
                         else -> "Aguardando o SLT Audio Hub nesta rede"
                     },
                     fontWeight = FontWeight.SemiBold

@@ -225,7 +225,10 @@ internal fun EndpointList(state: MultiSpeakerState, nowMs: Long, localOutputName
         val statusText = when {
             link.lastError != null -> link.lastError
             online -> "Conectado pelo Wi-Fi · ${link.reportedName ?: remote.host}"
-            else -> "Aguardando o SLT Receiver em ${remote.host} (abra o app e toque em Iniciar)"
+            state.localAddress == null -> "Este celular não está no Wi-Fi. Conecte-o à mesma rede do SLT Receiver."
+            link.sendError != null -> "Não consegui enviar para ${remote.host}: ${link.sendError}"
+            else -> "Aguardando o SLT Receiver em ${remote.host}. Este celular está em ${state.localAddress}. " +
+                "Confira se o receptor está no mesmo Wi-Fi, com o app aberto em Iniciar, e se o código de 6 dígitos é o mesmo que aparece nele."
         }
         EndpointCard(
             title = remote.label,
@@ -240,6 +243,41 @@ internal fun EndpointList(state: MultiSpeakerState, nowMs: Long, localOutputName
             testing = state.testingId == remote.id,
             onRemove = { MultiSpeakerController.removeRemote(remote.id) }
         )
+        if (!online) FixReceiverCard(remote.id, remote.label, remote.host, remote.pairingCode)
+    }
+}
+
+/** Corrige o nome, o endereço ou o código de um receptor que não conecta (o código muda se o app for reinstalado). */
+@Composable
+private fun FixReceiverCard(id: String, label: String, host: String, currentCode: String) {
+    var newLabel by rememberSaveable(id) { mutableStateOf(label) }
+    var newHost by rememberSaveable(id) { mutableStateOf(host) }
+    var newCode by rememberSaveable(id) { mutableStateOf(currentCode) }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("$label não conecta?", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Confira no SLT Receiver o endereço e o código de 6 dígitos. Se o app foi reinstalado, o código muda.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(40) }, label = { Text("Nome da caixa") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = newHost, onValueChange = { newHost = it.trim() }, label = { Text("Endereço") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = newCode,
+                onValueChange = { newCode = it.filter { c -> c.isDigit() }.take(6) },
+                label = { Text("Código do receptor") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                enabled = newHost.isNotBlank() && newCode.length == 6,
+                onClick = { MultiSpeakerController.updateRemote(id, newLabel, newHost, newCode) }
+            ) { Text("Salvar e reconectar") }
+        }
     }
 }
 
