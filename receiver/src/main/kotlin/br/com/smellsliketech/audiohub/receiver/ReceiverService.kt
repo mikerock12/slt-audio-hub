@@ -16,7 +16,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import br.com.smellsliketech.audiohub.audio.lan.LanReceiverEngine
+import br.com.smellsliketech.audiohub.audio.lan.LanNetworkWatcher
 import br.com.smellsliketech.audiohub.audio.lan.LanServiceAdvertiser
+import br.com.smellsliketech.audiohub.audio.lan.lanSocketBinder
+import br.com.smellsliketech.audiohub.audio.lan.localLanNetwork
 import br.com.smellsliketech.audiohub.audio.lan.ReceiverStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +39,8 @@ class ReceiverService : Service() {
     private var engine: LanReceiverEngine? = null
     private var advertiser: LanServiceAdvertiser? = null
     private var statusJob: Job? = null
+    private var networkWatcher: LanNetworkWatcher? = null
+    private var boundNetwork: android.net.Network? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -51,12 +56,16 @@ class ReceiverService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         if (engine == null) {
             val prefs = ReceiverPrefs(this)
-            val e = LanReceiverEngine(prefs.pairingCode, prefs.deviceName)
-            engine = e
-            e.start()
-            statusJob = scope.launch { e.status.collect { _status.value = it } }
+            startEngine()
             advertiser = LanServiceAdvertiser(this).also { it.register(prefs.deviceName) }
             acquireLocks()
+            networkWatcher = LanNetworkWatcher(this) {
+                // A rede Wi-Fi mudou: reabre a porta presa à rede nova.
+                scope.launch {
+                    kotlinx.coroutines.delay(500)
+                    if (engine != null && localLanNetwork(this@ReceiverService) != boundNetwork) restartEngine()
+                }
+            }.also { it.start() }
         }
         _running.value = true
         return START_STICKY
@@ -68,7 +77,28 @@ class ReceiverService : Service() {
         super.onDestroy()
     }
 
+    private fun startEngine() {
+        val prefs = ReceiverPrefs(this)
+        boundNetwork = localLanNetwork(this)
+        val e = LanReceiverEngine(prefs.pairingCode, prefs.deviceName, lanSocketBinder(this))
+        engine = e
+        e.start()
+        statusJob = scope.launch { e.status.collect { _status.value = it } }
+    }
+
+    private fun restartEngine() {
+        statusJob?.cancel()
+        val old = engine
+        engine = null
+        Thread {
+            old?.stop()
+            scope.launch { if (_running.value) startEngine() }
+        }.start()
+    }
+
     private fun shutdown() {
+        networkWatcher?.stop()
+        networkWatcher = null
         statusJob?.cancel()
         statusJob = null
         advertiser?.unregister()

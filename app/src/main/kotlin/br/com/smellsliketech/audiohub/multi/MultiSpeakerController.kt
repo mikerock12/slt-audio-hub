@@ -14,6 +14,10 @@ import br.com.smellsliketech.audiohub.audio.lan.ChannelMode
 import br.com.smellsliketech.audiohub.audio.lan.DiscoveredReceiver
 import br.com.smellsliketech.audiohub.audio.lan.EndpointSettings
 import br.com.smellsliketech.audiohub.audio.lan.LanMessage
+import br.com.smellsliketech.audiohub.audio.lan.LanNetworkWatcher
+import br.com.smellsliketech.audiohub.audio.lan.lanSocketBinder
+import br.com.smellsliketech.audiohub.audio.lan.localIpv4Address
+import br.com.smellsliketech.audiohub.audio.lan.localLanNetwork
 import br.com.smellsliketech.audiohub.audio.lan.LanReceiverBrowser
 import br.com.smellsliketech.audiohub.audio.lan.LanStreamSender
 import br.com.smellsliketech.audiohub.audio.lan.LanWire
@@ -80,6 +84,8 @@ data class MultiSpeakerState(
     val message: String? = null,
     /** Caixa tocando o som de teste agora (null = nenhuma; "*" = todas juntas). */
     val testingId: String? = null,
+    /** Endereço deste celular no Wi-Fi; null quando ele não está em nenhuma rede Wi-Fi/cabo. */
+    val localAddress: String? = null,
     val calibration: SyncCalibrationState = SyncCalibrationState()
 )
 
@@ -107,6 +113,9 @@ object MultiSpeakerController {
     private var sender: LanStreamSender? = null
     private val localPlayer = ScheduledPcmPlayer("local") { 0L }
     private var browser: LanReceiverBrowser? = null
+    private var networkWatcher: LanNetworkWatcher? = null
+    @Volatile
+    private var boundNetwork: android.net.Network? = null
     private var streamJob: Job? = null
     private var configJob: Job? = null
     private var lastJob: Job? = null
@@ -126,7 +135,23 @@ object MultiSpeakerController {
         scope.launch {
             val s = LanStreamSender()
             sender = s
+            boundNetwork = localLanNetwork(appContext)
+            s.rebind(lanSocketBinder(appContext))
+            _state.update { it.copy(localAddress = localIpv4LanOnly()) }
             s.setRemotes(_state.value.remotes)
+            networkWatcher = LanNetworkWatcher(appContext) {
+                // A rede Wi-Fi mudou: prende o envio à rede nova e reconecta os receptores.
+                scope.launch {
+                    delay(300)
+                    val current = localLanNetwork(appContext)
+                    if (current == boundNetwork) return@launch
+                    boundNetwork = current
+                    sender?.rebind(lanSocketBinder(appContext))
+                    sender?.setRemotes(_state.value.remotes)
+                    _state.update { it.copy(localAddress = localIpv4LanOnly()) }
+                    pushConfig()
+                }
+            }.also { it.start() }
             launch { s.status.collect { st -> _state.update { it.copy(linkStatus = st) } } }
             launch { localPlayer.stats.collect { st -> _state.update { it.copy(localStats = st) } } }
         }
@@ -175,6 +200,27 @@ object MultiSpeakerController {
                 settings = existing?.settings ?: EndpointSettings()
             )
             st.copy(remotes = st.remotes.filterNot { it.id == id } + remote, message = "Caixa '$name' adicionada.")
+        }
+        remotesChanged()
+    }
+
+    /** Troca nome, endereço e código de um receptor, mantendo os ajustes da caixa. */
+    fun updateRemote(id: String, label: String, host: String, pairingCode: String) {
+        val cleanHost = host.trim()
+        val cleanCode = pairingCode.filter { it.isDigit() }
+        if (cleanHost.isEmpty() || cleanCode.length != 6) {
+            setMessage("Informe o endereço do receptor e o código de 6 dígitos que aparece nele.")
+            return
+        }
+        val newId = "rx-$cleanHost"
+        _state.update { st ->
+            val old = st.remotes.firstOrNull { it.id == id } ?: return@update st
+            val updated = old.copy(id = newId, label = label.trim().ifEmpty { old.label }, host = cleanHost, pairingCode = cleanCode)
+            st.copy(
+                remotes = st.remotes.filterNot { it.id == id || it.id == newId } + updated,
+                soloId = if (st.soloId == id) newId else st.soloId,
+                message = "Receptor '${updated.label}' atualizado. Reconectando…"
+            )
         }
         remotesChanged()
     }
@@ -677,6 +723,9 @@ object MultiSpeakerController {
 
     private fun labelOf(id: String): String =
         if (id == LOCAL_ID) "Este celular" else _state.value.remotes.firstOrNull { it.id == id }?.label ?: id
+
+    private fun localIpv4LanOnly(): String? =
+        if (localLanNetwork(appContext) == null) null else localIpv4Address(appContext)
 
     private fun setMessage(text: String) = _state.update { it.copy(message = text) }
 
