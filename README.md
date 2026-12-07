@@ -26,6 +26,12 @@ Caixas Bluetooth clássicas (SBC/A2DP) não podem receber áudio de um app comum
 
 ---
 
+
+### Caixas e Sincronia (0.5.1-beta.1)
+
+- **Caixas**: a caixa deste celular e cada caixa Wi-Fi aparecem juntas, cada uma com volume, mudo, solo, canal, atraso, equalizador e **Testar som** próprios. O player também fica ali.
+- **Sincronia**: **Sincronizar automaticamente** toca 8 estalos em cada caixa, uma por vez, mede com o microfone quando o som chega e ajusta o atraso de cada uma para todas soarem juntas. Há ajuste fino de ±1 e ±10 ms e o botão **Tocar estalos em todas** para conferir de ouvido.
+
 ## Estrutura do repositório
 
 ```text

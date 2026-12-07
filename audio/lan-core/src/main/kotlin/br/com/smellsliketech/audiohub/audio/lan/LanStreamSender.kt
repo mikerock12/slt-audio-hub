@@ -93,6 +93,12 @@ class LanStreamSender {
         }
     }
 
+    /** Envia áudio só para um receptor (teste de som e calibração de uma caixa). */
+    fun sendAudioTo(id: String, audio: LanMessage.Audio, playAtSenderUs: Long) {
+        val link = links[id] ?: return
+        send(link, LanWire.encode(audio), playAtSenderUs)
+    }
+
     fun sendConfig(effective: Map<String, EndpointSettings>) {
         for (link in links.values) {
             val settings = effective[link.remote.id] ?: link.remote.settings
