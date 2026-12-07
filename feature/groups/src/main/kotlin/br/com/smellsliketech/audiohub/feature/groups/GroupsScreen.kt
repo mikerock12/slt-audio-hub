@@ -61,7 +61,9 @@ fun GroupsScreen(
     onOpenMediaOutputSwitcher: () -> Unit,
     onOpenBluetoothSettings: () -> Unit,
     onRefreshSpeakers: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Caixas do modo Multicaixas (este celular + caixas Wi-Fi), mostradas no topo. */
+    multiSpeakerContent: @Composable () -> Unit = {}
 ) {
     var groupName by rememberSaveable { mutableStateOf(activeGroup?.name ?: "Sala Principal") }
     var showOfflineSaved by rememberSaveable { mutableStateOf(false) }
@@ -95,6 +97,8 @@ fun GroupsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+
+        item { multiSpeakerContent() }
 
         if (!hasBtPermission) {
             item {

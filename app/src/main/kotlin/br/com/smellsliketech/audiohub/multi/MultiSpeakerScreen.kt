@@ -49,7 +49,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @Composable
-fun MultiSpeakerScreen(onOpenBluetoothSettings: () -> Unit) {
+fun MultiSpeakerScreen(onOpenBluetoothSettings: () -> Unit, localOutputName: String? = null) {
     DisposableEffect(Unit) {
         MultiSpeakerController.startDiscovery()
         onDispose { MultiSpeakerController.stopDiscovery() }
@@ -99,39 +99,7 @@ fun MultiSpeakerScreen(onOpenBluetoothSettings: () -> Unit) {
 
         SectionTitle("Caixas")
         PresetRow()
-        EndpointCard(
-            title = "Este celular",
-            subtitle = "Toca na saída de mídia atual deste aparelho (a caixa Bluetooth conectada a ele ou o alto-falante).",
-            id = MultiSpeakerController.LOCAL_ID,
-            enabled = state.localEnabled,
-            onEnabledChange = MultiSpeakerController::setLocalEnabled,
-            settings = state.localSettings,
-            isSolo = state.soloId == MultiSpeakerController.LOCAL_ID,
-            statusText = if (state.localEnabled) "Pronto" else "Desligado",
-            statusOk = state.localEnabled,
-            onRemove = null
-        )
-        state.remotes.forEach { remote ->
-            val link = state.linkStatus[remote.id] ?: RemoteLinkStatus()
-            val online = link.isOnline(nowMs)
-            val statusText = when {
-                link.lastError != null -> link.lastError
-                online -> "Conectado · ${link.reportedName ?: remote.host}"
-                else -> "Aguardando o SLT Receiver em ${remote.host} (abra o app e toque em Iniciar)"
-            }
-            EndpointCard(
-                title = remote.label,
-                subtitle = "SLT Receiver em ${remote.host}",
-                id = remote.id,
-                enabled = remote.enabled,
-                onEnabledChange = { MultiSpeakerController.setRemoteEnabled(remote.id, it) },
-                settings = remote.settings,
-                isSolo = state.soloId == remote.id,
-                statusText = statusText ?: "",
-                statusOk = online,
-                onRemove = { MultiSpeakerController.removeRemote(remote.id) }
-            )
-        }
+        EndpointList(state, nowMs, localOutputName)
 
         AddReceiverCard(state.discovered.filter { d -> state.remotes.none { it.host == d.host } })
         WhyNotBluetoothCard()
@@ -171,7 +139,7 @@ private fun HowItWorksCard(onOpenBluetoothSettings: () -> Unit) {
 }
 
 @Composable
-private fun PlayerCard(state: MultiSpeakerState, onPick: () -> Unit) {
+internal fun PlayerCard(state: MultiSpeakerState, onPick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val current = state.playlist.getOrNull(state.currentIndex)
@@ -227,11 +195,51 @@ private fun PlayerCard(state: MultiSpeakerState, onPick: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PresetRow() {
+internal fun PresetRow() {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         OutlinedButton(onClick = MultiSpeakerController::applyAlternatingStereo) { Text("Estéreo L/R") }
         OutlinedButton(onClick = MultiSpeakerController::applyAllStereo) { Text("Todas em estéreo") }
         OutlinedButton(onClick = MultiSpeakerController::resetEq) { Text("Zerar EQ") }
+    }
+}
+
+/** Cartões de todas as caixas do modo Multicaixas: este celular e cada SLT Receiver. */
+@Composable
+internal fun EndpointList(state: MultiSpeakerState, nowMs: Long, localOutputName: String?) {
+    EndpointCard(
+        title = if (localOutputName != null) "Este celular · $localOutputName" else "Este celular",
+        subtitle = "Toca na saída de mídia atual deste aparelho (a caixa Bluetooth conectada a ele ou o alto-falante).",
+        id = MultiSpeakerController.LOCAL_ID,
+        enabled = state.localEnabled,
+        onEnabledChange = MultiSpeakerController::setLocalEnabled,
+        settings = state.localSettings,
+        isSolo = state.soloId == MultiSpeakerController.LOCAL_ID,
+        statusText = if (state.localEnabled) "Pronto" else "Desligado",
+        statusOk = state.localEnabled,
+        testing = state.testingId == MultiSpeakerController.LOCAL_ID,
+        onRemove = null
+    )
+    state.remotes.forEach { remote ->
+        val link = state.linkStatus[remote.id] ?: RemoteLinkStatus()
+        val online = link.isOnline(nowMs)
+        val statusText = when {
+            link.lastError != null -> link.lastError
+            online -> "Conectado pelo Wi-Fi · ${link.reportedName ?: remote.host}"
+            else -> "Aguardando o SLT Receiver em ${remote.host} (abra o app e toque em Iniciar)"
+        }
+        EndpointCard(
+            title = remote.label,
+            subtitle = "Caixa Wi-Fi · SLT Receiver em ${remote.host}",
+            id = remote.id,
+            enabled = remote.enabled,
+            onEnabledChange = { MultiSpeakerController.setRemoteEnabled(remote.id, it) },
+            settings = remote.settings,
+            isSolo = state.soloId == remote.id,
+            statusText = statusText ?: "",
+            statusOk = online,
+            testing = state.testingId == remote.id,
+            onRemove = { MultiSpeakerController.removeRemote(remote.id) }
+        )
     }
 }
 
@@ -247,6 +255,7 @@ private fun EndpointCard(
     isSolo: Boolean,
     statusText: String,
     statusOk: Boolean,
+    testing: Boolean,
     onRemove: (() -> Unit)?
 ) {
     var showEq by rememberSaveable(id) { mutableStateOf(false) }
@@ -291,6 +300,12 @@ private fun EndpointCard(
                 range = 0f..EndpointSettings.MAX_DELAY_MS.toFloat(),
                 onChange = { v -> MultiSpeakerController.updateSettings(id) { it.copy(delayMs = (v / 5f).roundToInt() * 5) } }
             )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { MultiSpeakerController.playTestSound(id) }, enabled = enabled && !testing) {
+                    Text(if (testing) "Tocando teste…" else "Testar som")
+                }
+                Text("Toca estalos só nesta caixa", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             TextButton(onClick = { showEq = !showEq }) {
                 Text(if (showEq) "Ocultar equalizador" else "Equalizador (graves ${db(settings.bassDb)}, médios ${db(settings.midDb)}, agudos ${db(settings.trebleDb)})")
             }
@@ -313,7 +328,7 @@ private fun EndpointCard(
 }
 
 @Composable
-private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+internal fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Column {
         Text(label, style = MaterialTheme.typography.bodySmall)
         Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)

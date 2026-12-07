@@ -1,6 +1,6 @@
 # Status de Implementação — SLT Audio Hub
 
-**Revisão:** 2.0 / Release `0.5.0-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)
+**Revisão:** 2.0 / Release `0.5.1-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)
 **Última atualização:** 2026-12-02  
 **Dispositivo físico via ADB durante build:** `Nenhum dispositivo conectado` (`adb devices` vazio — resultados físicos permanecem `NOT_TESTED`; correções de descoberta multicaixas Bluetooth e `SLT Sync 2,0 s` baseadas em evidência real do POCO X7 Pro com `AG-04` + `SP600`).
 
@@ -32,6 +32,7 @@
 | `AH-020` | Saída dupla por adição de rotas (`selectRoute`, sem `transferTo`), confirmação assíncrona e fallback guiado HyperOS | `DONE` | `NOT_TESTED` | Release `0.3.2-beta.1` (`versionCode = 4`). Corrige a alternância AG-04/SP600 observada em `0.3.1`; `T1`/`T2` ainda exigem bancada. |
 | `AH-021` | Diagnóstico A2DP por caixa via `isA2dpPlaying` e fluxo HyperOS sem rotular troca de rota como Dual Audio | `DONE` | `NOT_TESTED` | Release `0.3.3-beta.1` (`versionCode = 5`). Em `0.3.2`, a HyperOS continuou expondo apenas uma rota selecionável; o app não declara ativação automática quando a ROM não oferece `selectableRoutes`. |
 | `AH-022` | **Multicaixas Wi-Fi funcional**: módulo `:audio:lan-core` (protocolo v3 com nonce por sentido, relógio por menor RTT, `EndpointDsp` com EQ 3 bandas/canal/volume em rampa, `ScheduledPcmPlayer` com correção de deriva por `AudioTimestamp`, decodificação `MediaCodec`, descoberta NSD), aba **Multicaixas** com controle independente por caixa e SLT Receiver reescrito (serviço em primeiro plano, Android 8+) | `DONE` (11 testes JVM, incluindo emissor↔receptor em loopback) | `NOT_TESTED` | Release `0.5.0-beta.1` (`versionCode = 7`). Substitui o `WifiReceiverBackend` antigo, que não enviava áudio. Sincronia acústica entre caixas Bluetooth depende do atraso de cada rádio e é ajustável por caixa. |
+| `AH-023` | **Caixas Wi-Fi nas abas Caixas e Sincronia**: a aba Caixas lista este celular e cada caixa Wi-Fi (SLT Receiver) com player, volume, mudo, solo, canal, atraso, EQ e botão "Testar som" por caixa; a aba Sincronia mede cada caixa pelo microfone (8 estalos de 30 ms, correlação cruzada normalizada, mediana com descarte de ecos) e aplica o atraso que alinha todas com a mais lenta, com ajuste fino ±1/±10 ms | `DONE` (4 testes JVM de detecção com ruído e eco e de alinhamento) | `NOT_TESTED` | Release `0.5.1-beta.1` (`versionCode = 8`). O receptor também passou a mostrar "Conectado" assim que recebe qualquer pacote do Hub. |
 | `AH-LAB` | Módulo experimental isolado `:lab:shizuku` e ADR 0006 | `DONE` | `NOT_TESTED` | Totalmente desacoplado de `:app` e `:receiver`. |
 
 ---
