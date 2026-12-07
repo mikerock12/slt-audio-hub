@@ -25,7 +25,9 @@ data class RemoteReceiver(
 data class RemoteLinkStatus(
     val lastSeenMs: Long = 0L,
     val reportedName: String? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    /** Último erro ao enviar para este receptor (por exemplo, rede inalcançável). */
+    val sendError: String? = null
 ) {
     fun isOnline(nowMs: Long): Boolean = lastSeenMs > 0 && nowMs - lastSeenMs < 4_000L
 }
@@ -41,9 +43,13 @@ class LanStreamSender {
         val txCipher: LanSessionCipher,
         val rxCipher: LanSessionCipher,
         val sequence: AtomicLong
-    )
+    ) {
+        @Volatile
+        var lastSendError: String? = null
+    }
 
-    private val socket = DatagramSocket().apply { soTimeout = 500 }
+    @Volatile
+    private var socket: DatagramSocket = DatagramSocket().apply { soTimeout = 500 }
     private val links = ConcurrentHashMap<String, Link>()
 
     @Volatile
@@ -85,6 +91,18 @@ class LanStreamSender {
         }
     }
 
+    /**
+     * Troca o socket por um novo preso à rede indicada por [binder] (Wi-Fi), ou solto quando null.
+     * Chame quando a rede Wi-Fi mudar.
+     */
+    fun rebind(binder: ((DatagramSocket) -> Unit)?) {
+        val fresh = DatagramSocket().apply { soTimeout = 500 }
+        if (binder != null) runCatching { binder(fresh) }
+        val old = socket
+        socket = fresh
+        runCatching { old.close() }
+    }
+
     fun sendAudio(audio: LanMessage.Audio, playAtSenderUs: Long) {
         val payload = LanWire.encode(audio)
         for (link in links.values) {
@@ -119,8 +137,13 @@ class LanStreamSender {
 
     private fun send(link: Link, payload: ByteArray, playAtUs: Long) {
         val packet = link.txCipher.sealFrame(link.sequence.incrementAndGet(), playAtUs, payload)
-        runCatching {
+        val result = runCatching {
             socket.send(DatagramPacket(packet, packet.size, link.address, LanWire.RECEIVER_PORT))
+        }
+        val error = result.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }
+        if (error != link.lastSendError) {
+            link.lastSendError = error
+            updateStatus(link.remote.id) { it.copy(sendError = error) }
         }
     }
 
@@ -128,8 +151,9 @@ class LanStreamSender {
         val buf = ByteArray(2048)
         while (running) {
             val pkt = DatagramPacket(buf, buf.size)
+            val current = socket
             try {
-                socket.receive(pkt)
+                current.receive(pkt)
             } catch (_: SocketTimeoutException) {
                 continue
             } catch (_: Exception) {
@@ -145,7 +169,7 @@ class LanStreamSender {
             val ping = LanWire.decode(opened.pcmPayload) as? LanMessage.Ping ?: continue
             val pong = LanWire.encode(LanMessage.Pong(ping.t1Us, t2, monotonicNowUs()))
             val sealed = link.txCipher.sealFrame(link.sequence.incrementAndGet(), 0L, pong)
-            runCatching { socket.send(DatagramPacket(sealed, sealed.size, from, pkt.port)) }
+            runCatching { current.send(DatagramPacket(sealed, sealed.size, from, pkt.port)) }
             updateStatus(link.remote.id) {
                 it.copy(lastSeenMs = System.currentTimeMillis(), reportedName = ping.receiverName, lastError = null)
             }
