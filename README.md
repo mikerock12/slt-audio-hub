@@ -32,6 +32,13 @@ Caixas Bluetooth clássicas (SBC/A2DP) não podem receber áudio de um app comum
 - **Caixas**: a caixa deste celular e cada caixa Wi-Fi aparecem juntas, cada uma com volume, mudo, solo, canal, atraso, equalizador e **Testar som** próprios. O player também fica ali.
 - **Sincronia**: **Sincronizar automaticamente** toca 8 estalos em cada caixa, uma por vez, mede com o microfone quando o som chega e ajusta o atraso de cada uma para todas soarem juntas. Há ajuste fino de ±1 e ±10 ms e o botão **Tocar estalos em todas** para conferir de ouvido.
 
+### Conexão robusta e apps em segundo plano (0.6.0-beta.1)
+
+- O Receiver abre a porta local antes de vincular o socket ao Wi-Fi e não esconde erros de rede. **Salvar e reconectar** recria o socket e reenvia o pareamento imediatamente; o Hub também tenta se recuperar quando todos os receptores estão offline.
+- **Usar áudio de outros apps** captura, mediante consentimento do Android, players que permitem `AudioPlaybackCapture` e alimenta a mesma timeline cifrada de N Receivers. Cada um mantém volume, EQ, canal e atraso independentes. DRM e bloqueios do app de origem são respeitados.
+- A saída original do celular principal não é anunciada como isolada ou sincronizada nesse modo; para duas caixas capturadas/sincronizadas, use dois Receivers e silencie a saída original para evitar eco.
+- Hub e Receiver exibem versão/build e verificam suas atualizações no portal.
+
 ## Estrutura do repositório
 
 ```text
