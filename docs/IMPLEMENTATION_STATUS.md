@@ -1,8 +1,8 @@
 # Status de Implementação — SLT Audio Hub
 
-**Revisão:** 2.0 / Release `0.5.2-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)
-**Última atualização:** 2026-12-02  
-**Dispositivo físico via ADB durante build:** `Nenhum dispositivo conectado` (`adb devices` vazio — resultados físicos permanecem `NOT_TESTED`; correções de descoberta multicaixas Bluetooth e `SLT Sync 2,0 s` baseadas em evidência real do POCO X7 Pro com `AG-04` + `SP600`).
+**Revisão:** 2.0 / Release `0.6.0-beta.1` (baseada em `SLT_Audio_Hub_Especificacao_Implementacao_v2.md`)
+**Última atualização:** 2026-12-09
+**Dispositivo via ADB durante build:** emulador Android 16/API 36. O teste instrumentado Hub↔Receiver com sockets Android reais passou; os dois celulares físicos e as caixas Bluetooth permanecem `NOT_TESTED` em bancada acústica.
 
 ---
 
@@ -34,6 +34,7 @@
 | `AH-022` | **Multicaixas Wi-Fi funcional**: módulo `:audio:lan-core` (protocolo v3 com nonce por sentido, relógio por menor RTT, `EndpointDsp` com EQ 3 bandas/canal/volume em rampa, `ScheduledPcmPlayer` com correção de deriva por `AudioTimestamp`, decodificação `MediaCodec`, descoberta NSD), aba **Multicaixas** com controle independente por caixa e SLT Receiver reescrito (serviço em primeiro plano, Android 8+) | `DONE` (11 testes JVM, incluindo emissor↔receptor em loopback) | `NOT_TESTED` | Release `0.5.0-beta.1` (`versionCode = 7`). Substitui o `WifiReceiverBackend` antigo, que não enviava áudio. Sincronia acústica entre caixas Bluetooth depende do atraso de cada rádio e é ajustável por caixa. |
 | `AH-023` | **Caixas Wi-Fi nas abas Caixas e Sincronia**: a aba Caixas lista este celular e cada caixa Wi-Fi (SLT Receiver) com player, volume, mudo, solo, canal, atraso, EQ e botão "Testar som" por caixa; a aba Sincronia mede cada caixa pelo microfone (8 estalos de 30 ms, correlação cruzada normalizada, mediana com descarte de ecos) e aplica o atraso que alinha todas com a mais lenta, com ajuste fino ±1/±10 ms | `DONE` (4 testes JVM de detecção com ruído e eco e de alinhamento) | `NOT_TESTED` | Release `0.5.1-beta.1` (`versionCode = 8`). O receptor também passou a mostrar "Conectado" assim que recebe qualquer pacote do Hub. |
 | `AH-024` | **Receptor Wi-Fi conecta mesmo com dados móveis ativos**: Hub e SLT Receiver prendem o socket UDP à rede Wi-Fi/cabo (`Network.bindSocket`) e refazem a ligação quando o Wi-Fi muda, porque o HyperOS e o Samsung podem usar os dados móveis como rede padrão e aí o tráfego da casa não chega. O Hub mostra o próprio endereço, erros de envio e um cartão para corrigir nome, endereço e código do receptor; o Receiver avisa quando o Hub usa outro código | `DONE` (16 testes JVM, incluindo troca de socket em loopback) | `NOT_TESTED` | Release `0.5.2-beta.1` (`versionCode = 9`). |
+| `AH-025` | **Reconexão robusta do Receiver + captura autorizada de outros apps**: Receiver abre a porta antes de `Network.bindSocket`, erros deixam de ser engolidos, Hub recria o socket ao salvar/reconectar e faz retry quando todos os receptores estão offline. Nova captura `MediaProjection` + `AudioPlaybackCapture` alimenta a mesma timeline PCM e os mesmos controles independentes de N Receivers, com serviço `mediaProjection` e encerramento/revogação. Hub e Receiver têm Sobre/atualização | `DONE` (testes JVM + 1 teste instrumentado Android 16: configuração, EQ/canal/delay, relógio e reconexão; captura e segundo plano exercitados no AVD) | `NOT_TESTED` | Release `0.6.0-beta.1` (`versionCode = 10`). Apps podem bloquear captura/DRM; a saída original do aparelho principal não é declarada isolada nem sincronizada. |
 | `AH-LAB` | Módulo experimental isolado `:lab:shizuku` e ADR 0006 | `DONE` | `NOT_TESTED` | Totalmente desacoplado de `:app` e `:receiver`. |
 
 ---

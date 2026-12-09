@@ -1,0 +1,8 @@
+- **Correção definitiva do fluxo de conexão:** o SLT Receiver agora abre a porta UDP antes de vinculá-la ao Wi-Fi e informa falhas em vez de fingir que está ouvindo. O Hub recria o socket em **Salvar e reconectar**, envia o pareamento imediatamente e tenta se recuperar quando todos os receptores estão offline.
+- O botão **Salvar e reconectar** funciona mesmo sem alterar endereço/código e mostra a tentativa junto ao cartão. Volume, EQ, canal e atraso são preservados.
+- Teste instrumentado no Android 16 comprovou troca de configuração, EQ/canal/atraso independentes, sincronização de relógio e reconexão usando sockets Android reais. A prova acústica com os dois celulares e caixas Bluetooth ainda precisa ser feita em bancada.
+- **Áudio de outros apps:** **Usar áudio de outros apps** captura players compatíveis com `AudioPlaybackCapture`, após consentimento do Android, e envia o PCM pela mesma timeline cifrada para 2 ou mais SLT Receivers. Cada Receiver mantém volume, equalização, canal e atraso próprios.
+- A captura permanece ativa em segundo plano e é liberada ao parar ou revogar a permissão. Não salva áudio ou imagem da tela, não envia conteúdo à internet e não contorna DRM.
+- **Limites honestos:** apps podem bloquear captura. A saída original do celular principal pode continuar audível e não é declarada isolada/sincronizada; para duas caixas sincronizadas por captura, use dois Receivers e silencie a saída original para evitar eco.
+- **Sobre e atualização nos dois apps:** Hub e Receiver mostram versão/build e consultam seus downloads no portal.
+- **Atualize os dois celulares** para 0.6.0-beta.1 (build 10). APKs assinados com a mesma identidade das betas anteriores; hashes em SHA256SUMS.txt.

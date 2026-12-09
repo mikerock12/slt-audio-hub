@@ -1,7 +1,7 @@
 # Relatório de Compatibilidade — SLT Audio Hub
 
 **Dispositivo prioritário:** Xiaomi POCO X7 Pro (Android / HyperOS Global/Brasil)  
-**Revisão:** 2.0 / `0.5.0-beta.1` — 2026-12-02
+**Revisão:** 2.0 / `0.6.0-beta.1` — 2026-12-09
 
 ---
 
@@ -22,7 +22,7 @@
 | `SLT Motion Surround` físico entre grupos de caixas | Implementado | `NOT_TESTED` | Exige `G2`/`G4`; sem `G2`, exibe apenas `Efeito estéreo local` no player interno |
 | `LE_SHARED` (LE Audio unicast / Auracast broadcast) | Implementado | `NOT_TESTED` | Requer suporte na ROM + caixas receptoras LE Audio/Auracast compatíveis (`T9`) |
 | `WIFI_RECEIVER` (`:receiver` em Android secundário via LAN) | Implementado | `NOT_TESTED` | Independente de suporte Dual Audio Bluetooth; requer Wi-Fi local e pareamento autenticado |
-| Captura de terceiros (`AudioPlaybackCapture`) | Implementado | `NOT_TESTED` | Apenas apps que permitem captura sem DRM e com isolamento confirmado |
+| Captura de terceiros (`AudioPlaybackCapture`) | Implementado e exercitado no emulador Android 16 | `NOT_TESTED` | Somente com consentimento e apps que permitem captura sem DRM; distribuição aos Receivers não declara a saída original isolada |
 
 ---
 

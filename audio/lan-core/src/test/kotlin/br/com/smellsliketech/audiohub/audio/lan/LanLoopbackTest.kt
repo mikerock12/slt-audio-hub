@@ -67,6 +67,62 @@ class LanLoopbackTest {
     }
 
     @Test
+    fun `sender keeps the working socket when a network rebind fails`() {
+        val receiver = LanReceiverEngine(pairingCode = "135790", deviceName = "Teste JVM")
+        val sender = LanStreamSender()
+        try {
+            receiver.start()
+            sender.setRemotes(listOf(RemoteReceiver("rx-4", "Caixa", "127.0.0.1", "135790", true, EndpointSettings())))
+            assertTrue(waitUntil(5_000) { sender.sendConfig(emptyMap()); receiver.status.value.label == "Caixa" })
+            val failure = runCatching { sender.rebind { throw java.net.SocketException("Wi-Fi desconectado") } }.exceptionOrNull()
+            assertTrue(failure is java.net.SocketException)
+            val acceptedBefore = receiver.status.value.acceptedPackets
+            assertTrue("socket anterior não foi preservado", waitUntil(5_000) {
+                sender.sendConfig(emptyMap())
+                receiver.status.value.acceptedPackets > acceptedBefore
+            })
+        } finally {
+            sender.close()
+            receiver.stop()
+        }
+    }
+
+    @Test
+    fun `receiver binds its local port before binding the socket to a network`() {
+        var binderSawBoundSocket = false
+        val receiver = LanReceiverEngine(
+            pairingCode = "246810",
+            deviceName = "Teste JVM",
+            socketBinder = { socket ->
+                binderSawBoundSocket = socket.isBound && socket.localPort == LanWire.RECEIVER_PORT
+            }
+        )
+        try {
+            receiver.start()
+            assertTrue(receiver.status.value.listening)
+            assertTrue("Network.bindSocket foi chamado antes da porta local existir", binderSawBoundSocket)
+        } finally {
+            receiver.stop()
+        }
+    }
+
+    @Test
+    fun `receiver reports a network binding failure instead of pretending to listen`() {
+        val receiver = LanReceiverEngine(
+            pairingCode = "246810",
+            deviceName = "Teste JVM",
+            socketBinder = { throw java.net.SocketException("rede indisponível") }
+        )
+        try {
+            receiver.start()
+            assertFalse(receiver.status.value.listening)
+            assertTrue(receiver.status.value.error?.contains("rede indisponível") == true)
+        } finally {
+            receiver.stop()
+        }
+    }
+
+    @Test
     fun `wrong pairing code is rejected`() {
         val receiver = LanReceiverEngine(pairingCode = "111111", deviceName = "Teste JVM")
         val sender = LanStreamSender()

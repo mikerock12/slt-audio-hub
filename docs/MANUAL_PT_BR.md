@@ -44,7 +44,17 @@ O Android não deixa um app comum enviar áudio para duas caixas Bluetooth clás
 6. Cada caixa tem: liga/desliga, **Volume**, **Mudo**, **Solo**, canal (**Estéreo**, **L**, **R**, **Mono**), **Atraso** (0 a 1000 ms) e **Equalizador** de 3 bandas (graves 120 Hz, médios 1 kHz, agudos 8 kHz, ±12 dB). Os atalhos **Estéreo L/R**, **Todas em estéreo** e **Zerar EQ** ajustam todas de uma vez.
 7. O áudio sai sincronizado pela rede (relógio estilo NTP e correção contínua de deriva). Cada caixa Bluetooth tem um atraso próprio de rádio; se uma estiver adiantada, aumente o **Atraso** dela até o som ficar alinhado.
 
-Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um aparelho Android. O modo toca arquivos locais; apps de streaming protegidos (Spotify, YouTube) não permitem que outro app redistribua o áudio. O tráfego é cifrado (AES-256-GCM) e fica restrito à rede local.
+Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um aparelho Android. O tráfego é cifrado (AES-256-GCM) e fica restrito à rede local.
+
+### Áudio de outros apps em segundo plano (0.6.0)
+
+1. Adicione e conecte um ou mais SLT Receivers. Para duas caixas sincronizadas por captura, use dois Receivers; a saída original do celular principal não é uma caixa isolada.
+2. Toque em **Usar áudio de outros apps**, permita o microfone e autorize a captura do Android. Esse consentimento é exigido pelo sistema e pode ser solicitado novamente em outra sessão.
+3. Abra o player e deixe a música tocar. O serviço em primeiro plano mantém a captura e o envio com o Hub em segundo plano. Cada Receiver usa seu volume, EQ, canal e atraso próprios.
+4. O app de origem também pode continuar tocando no celular principal. Silencie essa saída original para evitar eco; o Android não oferece ao app uma forma universal de separá-la e atrasá-la junto com os Receivers.
+5. Toque em **Parar captura de outros apps** ou **Parar Áudio** para liberar imediatamente a captura. Nenhum áudio ou imagem da tela é salvo.
+
+Spotify, YouTube e outros apps podem impedir captura ou conteúdo protegido. Nesse caso o Hub informa a indisponibilidade e não contorna DRM nem a política do app de origem. Arquivos locais continuam disponíveis sem captura de tela.
 
 ### Caixas Wi-Fi nas abas Caixas e Sincronia
 
@@ -55,7 +65,8 @@ Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um apa
 
 - Os dois celulares precisam estar no mesmo Wi-Fi. O app usa o Wi-Fi mesmo quando o celular também está com dados móveis ligados.
 - No cartão da caixa, o SLT Audio Hub mostra o endereço deste celular. Ele deve começar igual ao do receptor (por exemplo, 192.168.1.x).
-- Se o SLT Receiver foi reinstalado, o código de 6 dígitos muda. Use **Salvar e reconectar** no cartão da caixa com o código novo. O receptor avisa quando o Hub está chamando com outro código.
+- Se o SLT Receiver foi reinstalado, o código de 6 dígitos muda. Use **Salvar e reconectar** no cartão da caixa com o código novo. O botão recria o socket mesmo sem mudar os campos e mostra a tentativa junto ao cartão. O Hub também tenta novamente sozinho quando todos os receptores estão offline.
+- Se a rede tiver isolamento de clientes/AP ou firewall entre celulares, nenhum app consegue abrir essa comunicação; desative esse bloqueio no roteador. O Receiver mostra erro de porta/Wi-Fi em vez de fingir que está ouvindo.
 
 ### Compartilhar áudio da HyperOS e Auracast
 - O **Compartilhar áudio** da HyperOS pode espelhar a mesma música em até duas caixas, sem EQ ou canal por caixa. Se tocar só em uma, a limitação é do sistema com aquela combinação de caixas, e o app não consegue contornar.
@@ -63,4 +74,4 @@ Limites honestos: não há limite fixo de caixas, mas cada uma precisa de um apa
 
 ## Sobre e atualização
 
-Em **Sobre**, confira a versão e o número de build. O app consulta o portal ao abrir e enquanto estiver em primeiro plano. **Verificar agora** repete a consulta. Quando houver um build publicado mais novo, **Baixar atualização** abre o APK no navegador. O instalador do Android confirma a instalação. Para manter os dados, instale por cima do APK assinado com o mesmo certificado.
+Em **Sobre**, no Hub, e em **Sobre e atualização**, no SLT Receiver, confira a versão e o número de build. Os dois apps consultam seus metadados no portal ao abrir; o Hub também repete enquanto estiver em primeiro plano. **Verificar agora** repete a consulta. Quando houver um build publicado mais novo, **Baixar atualização** abre o APK correspondente no navegador. O instalador do Android confirma a instalação. Para manter os dados, instale por cima do APK assinado com o mesmo certificado. Atualize Hub e Receiver juntos.

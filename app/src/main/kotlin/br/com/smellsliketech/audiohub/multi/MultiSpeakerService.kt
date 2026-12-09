@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationChannelCompat
@@ -35,12 +36,34 @@ class MultiSpeakerService : Service() {
             return START_NOT_STICKY
         }
         ensureChannel()
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        val startingCapture = intent?.action == ACTION_START_CAPTURE
+        val foregroundType = if (startingCapture) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundType)
         acquireLocks()
+        if (startingCapture) {
+            val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+            val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+            }
+            if (data == null) {
+                stopSelfAndRelease()
+            } else {
+                MultiSpeakerController.init(applicationContext)
+                MultiSpeakerController.startExternalCapture(resultCode, data)
+            }
+        }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (MultiSpeakerController.state.value.captureActive) MultiSpeakerController.stopExternalCapture()
         releaseLocks()
         super.onDestroy()
     }
@@ -97,8 +120,11 @@ class MultiSpeakerService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Multicaixas Wi-Fi tocando")
-            .setContentText("A música está sendo enviada para as caixas.")
+            .setContentTitle(if (MultiSpeakerController.state.value.captureActive) "Multicaixas · captura autorizada" else "Multicaixas Wi-Fi tocando")
+            .setContentText(
+                if (MultiSpeakerController.state.value.captureActive) "Áudio permitido de outros apps sendo enviado aos SLT Receivers."
+                else "A música está sendo enviada para as caixas."
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -111,11 +137,22 @@ class MultiSpeakerService : Service() {
         private const val CHANNEL_ID = "slt_multi_speaker"
         private const val NOTIFICATION_ID = 4310
         private const val ACTION_STOP = "br.com.smellsliketech.audiohub.action.MULTI_STOP"
+        private const val ACTION_START_CAPTURE = "br.com.smellsliketech.audiohub.action.MULTI_START_CAPTURE"
+        private const val EXTRA_RESULT_CODE = "capture_result_code"
+        private const val EXTRA_RESULT_DATA = "capture_result_data"
 
         fun start(context: Context) {
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, MultiSpeakerService::class.java))
             }
+        }
+
+        fun startCapture(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, MultiSpeakerService::class.java)
+                .setAction(ACTION_START_CAPTURE)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_RESULT_DATA, data)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {

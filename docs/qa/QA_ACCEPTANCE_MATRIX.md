@@ -1,4 +1,4 @@
-# Matriz de Aceitação de QA (`QA-01` a `QA-11`)
+# Matriz de Aceitação de QA (`QA-01` a `QA-12`)
 
 Status consolidado na entrega de código inicial (sem hardware conectado via ADB no ambiente de build; testes de host `PASS`, testes acústicos físicos `NOT_TESTED` aguardando bancada com o POCO X7 Pro):
 
@@ -15,3 +15,4 @@ Status consolidado na entrega de código inicial (sem hardware conectado via ADB
 | **QA-09** | `Cross-Swap` e `Pan Travel` suaves, invariantes e sem clipping | `PASS` (`motion::tests` em Rust) | `NOT_TESTED` | ADR 0005 |
 | **QA-10** | Tela apagada, foco de áudio, desconexão, permissão revogada, térmico | `PASS` (`OperationalStateMachineTest`) | `NOT_TESTED` | Roteiro `T4`/`T10` |
 | **QA-11** | Sem gravação permanente, sem APIs ocultas/root, redação de MAC por padrão | `PASS` (`RedactionExporterTest` + Android Lint) | `NOT_TESTED` | `PRIVACY_AND_DATA_SAFETY.md` |
+| **QA-12** | Reconexão real do Receiver, relógio e ajustes individuais; captura autorizada continua em segundo plano e encerra corretamente | `PASS` (JVM + instrumentação Android 16 e fluxo de consentimento no AVD) | `NOT_TESTED` | `LanAndroidLoopbackTest`, `MultiSpeakerCaptureTimelineTest`; prova acústica multiaparelho pendente |

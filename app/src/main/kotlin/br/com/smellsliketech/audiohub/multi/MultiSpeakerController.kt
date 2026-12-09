@@ -86,6 +86,9 @@ data class MultiSpeakerState(
     val testingId: String? = null,
     /** Endereço deste celular no Wi-Fi; null quando ele não está em nenhuma rede Wi-Fi/cabo. */
     val localAddress: String? = null,
+    val networkError: String? = null,
+    val captureActive: Boolean = false,
+    val captureMessage: String? = null,
     val calibration: SyncCalibrationState = SyncCalibrationState()
 )
 
@@ -121,6 +124,14 @@ object MultiSpeakerController {
     private var lastJob: Job? = null
     private var streamId = 0
     private var resumePositionUs = 0L
+    private var captureTimeline: CaptureAudioTimeline? = null
+    private val externalCapture by lazy {
+        ExternalAudioCapture(
+            appContext,
+            onPcm = ::onCapturedPcm,
+            onStopped = ::onCaptureStopped
+        )
+    }
 
     private val _state = MutableStateFlow(MultiSpeakerState())
     val state: StateFlow<MultiSpeakerState> = _state.asStateFlow()
@@ -136,7 +147,9 @@ object MultiSpeakerController {
             val s = LanStreamSender()
             sender = s
             boundNetwork = localLanNetwork(appContext)
-            s.rebind(lanSocketBinder(appContext))
+            runCatching { s.rebind(lanSocketBinder(appContext)) }.onFailure { e ->
+                _state.update { it.copy(networkError = "Falha ao vincular o envio ao Wi-Fi: ${e.message ?: e.javaClass.simpleName}") }
+            }
             _state.update { it.copy(localAddress = localIpv4LanOnly()) }
             s.setRemotes(_state.value.remotes)
             networkWatcher = LanNetworkWatcher(appContext) {
@@ -146,7 +159,9 @@ object MultiSpeakerController {
                     val current = localLanNetwork(appContext)
                     if (current == boundNetwork) return@launch
                     boundNetwork = current
-                    sender?.rebind(lanSocketBinder(appContext))
+                    runCatching { sender?.rebind(lanSocketBinder(appContext)) }.onFailure { e ->
+                        _state.update { it.copy(networkError = "Falha ao acompanhar a mudança de Wi-Fi: ${e.message ?: e.javaClass.simpleName}") }
+                    }
                     sender?.setRemotes(_state.value.remotes)
                     _state.update { it.copy(localAddress = localIpv4LanOnly()) }
                     pushConfig()
@@ -156,8 +171,20 @@ object MultiSpeakerController {
             launch { localPlayer.stats.collect { st -> _state.update { it.copy(localStats = st) } } }
         }
         configJob = scope.launch {
+            var attempt = 0
             while (isActive) {
+                val now = System.currentTimeMillis()
+                val enabledRemotes = _state.value.remotes.filter { it.enabled }
+                val allRemotesOffline = enabledRemotes.isNotEmpty() && enabledRemotes.none {
+                    _state.value.linkStatus[it.id]?.isOnline(now) == true
+                }
+                if (allRemotesOffline && attempt % 5 == 0) {
+                    runCatching { sender?.rebind(lanSocketBinder(appContext)) }.onFailure { e ->
+                        _state.update { it.copy(networkError = "Nova tentativa de Wi-Fi falhou: ${e.message ?: e.javaClass.simpleName}") }
+                    }
+                }
                 pushConfig()
+                attempt++
                 delay(2_000)
             }
         }
@@ -222,7 +249,7 @@ object MultiSpeakerController {
                 message = "Receptor '${updated.label}' atualizado. Reconectando…"
             )
         }
-        remotesChanged()
+        remotesChanged(forceReconnect = true)
     }
 
     fun removeRemote(id: String) {
@@ -320,6 +347,7 @@ object MultiSpeakerController {
     }
 
     fun play() {
+        if (_state.value.captureActive) stopExternalCapture()
         val st = _state.value
         if (st.playlist.isEmpty()) {
             setMessage("Escolha uma ou mais músicas do aparelho para tocar nas caixas.")
@@ -342,6 +370,7 @@ object MultiSpeakerController {
     }
 
     fun stop() {
+        if (_state.value.captureActive) stopExternalCapture()
         stopStream()
         resumePositionUs = 0L
         _state.update { it.copy(isPlaying = false, positionMs = 0L) }
@@ -363,6 +392,79 @@ object MultiSpeakerController {
     }
 
     fun clearMessage() = _state.update { it.copy(message = null) }
+
+    // ---------- Captura autorizada de outros apps ----------
+
+    fun capturePermissionDenied() {
+        _state.update {
+            it.copy(
+                captureMessage = "A captura não foi iniciada. Autorize o microfone e a captura do Android para usar este modo.",
+                message = "Permissão de captura não concedida. Nenhum áudio foi acessado."
+            )
+        }
+    }
+
+    fun startExternalCapture(resultCode: Int, data: Intent) {
+        stopStream()
+        externalCapture.stop()
+        streamId++
+        captureTimeline = CaptureAudioTimeline(
+            streamId,
+            ExternalAudioCapture.SAMPLE_RATE,
+            monotonicNowUs() + START_LEAD_US
+        )
+        try {
+            externalCapture.start(resultCode, data)
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    captureActive = true,
+                    captureMessage = "Captura autorizada ativa. Os SLT Receivers conectados tocam com os ajustes individuais.",
+                    message = "Captura iniciada. O app de origem também pode tocar neste celular; silencie essa saída original para evitar eco."
+                )
+            }
+        } catch (e: Exception) {
+            captureTimeline = null
+            _state.update {
+                it.copy(
+                    captureActive = false,
+                    captureMessage = "Não foi possível capturar: ${e.message ?: e.javaClass.simpleName}. O app de origem pode bloquear compartilhamento de áudio.",
+                    message = "A captura de áudio não foi autorizada ou não é suportada pelo app de origem."
+                )
+            }
+            MultiSpeakerService.stop(appContext)
+        }
+    }
+
+    fun stopExternalCapture() {
+        externalCapture.stop()
+        captureTimeline = null
+        scope.launch { sender?.sendStop(streamId) }
+        _state.update {
+            it.copy(
+                captureActive = false,
+                captureMessage = "Captura parada. Os ajustes das caixas continuam salvos."
+            )
+        }
+        MultiSpeakerService.stop(appContext)
+    }
+
+    private fun onCapturedPcm(pcm: ShortArray) {
+        val timeline = captureTimeline ?: return
+        if (!_state.value.captureActive) return
+        for ((audio, playAt) in timeline.next(pcm)) {
+            sender?.sendAudio(audio, playAt)
+        }
+    }
+
+    private fun onCaptureStopped(reason: String) {
+        captureTimeline = null
+        scope.launch {
+            externalCapture.stop()
+            _state.update { it.copy(captureActive = false, captureMessage = reason) }
+            MultiSpeakerService.stop(appContext)
+        }
+    }
 
     // ---------- Teste de som e sincronia ----------
 
@@ -684,11 +786,29 @@ object MultiSpeakerController {
         localPlayer.flush()
     }
 
-    private fun remotesChanged() {
+    private fun remotesChanged(forceReconnect: Boolean = false) {
         save()
         scope.launch {
+            val rebindError = if (forceReconnect) {
+                boundNetwork = localLanNetwork(appContext)
+                runCatching { sender?.rebind(lanSocketBinder(appContext)) }.exceptionOrNull()
+            } else {
+                null
+            }
+            _state.update {
+                it.copy(
+                    localAddress = localIpv4LanOnly(),
+                    networkError = rebindError?.let { e -> "Não foi possível usar o Wi-Fi para reconectar: ${e.message ?: e.javaClass.simpleName}" }
+                )
+            }
             sender?.setRemotes(_state.value.remotes)
             pushConfig()
+            if (forceReconnect) {
+                delay(250)
+                pushConfig()
+                delay(500)
+                pushConfig()
+            }
         }
     }
 
