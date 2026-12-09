@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +82,13 @@ private fun ReceiverScreen() {
     var name by remember { mutableStateOf(prefs.deviceName) }
     var ip by remember { mutableStateOf(localIpv4Address(context)) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var updateStatus by remember { mutableStateOf<ReceiverUpdateStatus?>(null) }
+    var updateCheck by remember { mutableStateOf(0) }
+    val uriHandler = LocalUriHandler.current
+    LaunchedEffect(updateCheck) {
+        updateStatus = ReceiverUpdateStatus.Checking
+        updateStatus = ReceiverUpdates.check(BuildConfig.VERSION_CODE)
+    }
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
@@ -169,5 +177,31 @@ private fun ReceiverScreen() {
             style = MaterialTheme.typography.bodySmall,
             color = Color(0xFFADB5BD)
         )
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sobre e atualização", fontWeight = FontWeight.Bold)
+                Text("SLT Receiver ${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}")
+                Text(
+                    when (val current = updateStatus) {
+                        null -> "Consulte a versão publicada no portal."
+                        ReceiverUpdateStatus.Checking -> "Consultando o portal…"
+                        ReceiverUpdateStatus.Current -> "Você já tem a versão mais recente do portal."
+                        ReceiverUpdateStatus.Unavailable -> "Não foi possível consultar o portal. Tente novamente."
+                        is ReceiverUpdateStatus.Available -> "A versão ${current.version} está disponível. Atualize também o SLT Audio Hub."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (updateStatus is ReceiverUpdateStatus.Available) {
+                    Button(onClick = { uriHandler.openUri(ReceiverUpdates.DOWNLOAD_URL) }) { Text("Baixar atualização") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { updateCheck++ }, enabled = updateStatus != ReceiverUpdateStatus.Checking) {
+                        Text("Verificar agora")
+                    }
+                    OutlinedButton(onClick = { uriHandler.openUri(ReceiverUpdates.PORTAL_PAGE) }) { Text("Portal") }
+                }
+            }
+        }
     }
 }

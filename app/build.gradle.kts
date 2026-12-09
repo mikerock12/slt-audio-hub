@@ -13,8 +13,9 @@ android {
         applicationId = "br.com.smellsliketech.audiohub"
         minSdk = 31
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.5.2-beta.1"
+        versionCode = 10
+        versionName = "0.6.0-beta.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -95,6 +96,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

@@ -60,15 +60,17 @@ class LanReceiverEngine(
 
     fun start() {
         if (running) return
+        var candidate: DatagramSocket? = null
         val s = runCatching {
-            DatagramSocket(null).apply {
+            DatagramSocket(null).also { candidate = it }.apply {
                 reuseAddress = true
                 soTimeout = 400
-                socketBinder?.let { b -> runCatching { b(this) } }
                 bind(InetSocketAddress(LanWire.RECEIVER_PORT))
+                socketBinder?.invoke(this)
             }
         }.getOrElse {
-            _status.value = _status.value.copy(error = "Não foi possível abrir a porta ${LanWire.RECEIVER_PORT}: ${it.message}")
+            runCatching { candidate?.close() }
+            _status.value = _status.value.copy(error = "Não foi possível abrir a porta ${LanWire.RECEIVER_PORT} no Wi-Fi: ${it.message ?: it.javaClass.simpleName}")
             return
         }
         socket = s

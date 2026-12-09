@@ -1,5 +1,10 @@
 package br.com.smellsliketech.audiohub.multi
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +34,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,12 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import br.com.smellsliketech.audiohub.audio.lan.ChannelMode
 import br.com.smellsliketech.audiohub.audio.lan.EndpointSettings
 import br.com.smellsliketech.audiohub.audio.lan.RemoteLinkStatus
@@ -65,6 +73,7 @@ fun MultiSpeakerScreen(onOpenBluetoothSettings: () -> Unit, localOutputName: Str
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         MultiSpeakerController.addToPlaylist(uris)
     }
+    val startCapture = rememberExternalCaptureStarter()
 
     Column(
         modifier = Modifier
@@ -95,7 +104,11 @@ fun MultiSpeakerScreen(onOpenBluetoothSettings: () -> Unit, localOutputName: Str
             }
         }
 
-        PlayerCard(state, onPick = { picker.launch(arrayOf("audio/*")) })
+        PlayerCard(
+            state,
+            onPick = { picker.launch(arrayOf("audio/*")) },
+            onStartCapture = startCapture
+        )
 
         SectionTitle("Caixas")
         PresetRow()
@@ -103,6 +116,36 @@ fun MultiSpeakerScreen(onOpenBluetoothSettings: () -> Unit, localOutputName: Str
 
         AddReceiverCard(state.discovered.filter { d -> state.remotes.none { it.host == d.host } })
         WhyNotBluetoothCard()
+    }
+}
+
+@Composable
+internal fun rememberExternalCaptureStarter(): () -> Unit {
+    val context = LocalContext.current
+    var projectionRequest by remember { mutableIntStateOf(0) }
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            MultiSpeakerService.startCapture(context, result.resultCode, data)
+        } else {
+            MultiSpeakerController.capturePermissionDenied()
+        }
+    }
+    val capturePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) projectionRequest++ else MultiSpeakerController.capturePermissionDenied()
+    }
+    LaunchedEffect(projectionRequest) {
+        if (projectionRequest > 0) {
+            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(manager.createScreenCaptureIntent())
+        }
+    }
+    return {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            projectionRequest++
+        } else {
+            capturePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 }
 
@@ -139,7 +182,7 @@ private fun HowItWorksCard(onOpenBluetoothSettings: () -> Unit) {
 }
 
 @Composable
-internal fun PlayerCard(state: MultiSpeakerState, onPick: () -> Unit) {
+internal fun PlayerCard(state: MultiSpeakerState, onPick: () -> Unit, onStartCapture: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val current = state.playlist.getOrNull(state.currentIndex)
@@ -184,8 +227,28 @@ internal fun PlayerCard(state: MultiSpeakerState, onPick: () -> Unit) {
                 }
             }
             Text(
-                "Toca arquivos de música deste aparelho (MP3, M4A, FLAC, OGG, WAV). Apps de streaming " +
-                    "protegidos, como Spotify e YouTube, não permitem que outro app redistribua o áudio deles.",
+                "Arquivos deste aparelho: MP3, M4A, FLAC, OGG e WAV.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider()
+            Text("Áudio de outros apps (captura autorizada)", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Envia aos SLT Receivers o áudio de players que permitem captura pelo Android. " +
+                    "Cada Receiver mantém volume, EQ, canal e atraso próprios. O app de origem também pode tocar neste celular: " +
+                    "silencie essa saída original para evitar eco; ela não entra como caixa sincronizada porque o Android não oferece isolamento universal.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (state.captureActive) {
+                Button(onClick = MultiSpeakerController::stopExternalCapture) { Text("Parar captura de outros apps") }
+            } else {
+                OutlinedButton(onClick = onStartCapture) { Text("Usar áudio de outros apps") }
+            }
+            state.captureMessage?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            Text(
+                "Spotify, YouTube e outros serviços podem bloquear captura ou conteúdo protegido. Nesse caso, o app avisa e não contorna a restrição.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -223,8 +286,9 @@ internal fun EndpointList(state: MultiSpeakerState, nowMs: Long, localOutputName
         val link = state.linkStatus[remote.id] ?: RemoteLinkStatus()
         val online = link.isOnline(nowMs)
         val statusText = when {
-            link.lastError != null -> link.lastError
             online -> "Conectado pelo Wi-Fi · ${link.reportedName ?: remote.host}"
+            state.networkError != null -> state.networkError
+            link.lastError != null -> link.lastError
             state.localAddress == null -> "Este celular não está no Wi-Fi. Conecte-o à mesma rede do SLT Receiver."
             link.sendError != null -> "Não consegui enviar para ${remote.host}: ${link.sendError}"
             else -> "Aguardando o SLT Receiver em ${remote.host}. Este celular está em ${state.localAddress}. " +
@@ -253,6 +317,7 @@ private fun FixReceiverCard(id: String, label: String, host: String, currentCode
     var newLabel by rememberSaveable(id) { mutableStateOf(label) }
     var newHost by rememberSaveable(id) { mutableStateOf(host) }
     var newCode by rememberSaveable(id) { mutableStateOf(currentCode) }
+    var reconnectRequested by rememberSaveable(id) { mutableStateOf(false) }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         modifier = Modifier.fillMaxWidth()
@@ -263,11 +328,11 @@ private fun FixReceiverCard(id: String, label: String, host: String, currentCode
                 "Confira no SLT Receiver o endereço e o código de 6 dígitos. Se o app foi reinstalado, o código muda.",
                 style = MaterialTheme.typography.bodySmall
             )
-            OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(40) }, label = { Text("Nome da caixa") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = newHost, onValueChange = { newHost = it.trim() }, label = { Text("Endereço") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = newLabel, onValueChange = { newLabel = it.take(40); reconnectRequested = false }, label = { Text("Nome da caixa") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = newHost, onValueChange = { newHost = it.trim(); reconnectRequested = false }, label = { Text("Endereço") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(
                 value = newCode,
-                onValueChange = { newCode = it.filter { c -> c.isDigit() }.take(6) },
+                onValueChange = { newCode = it.filter { c -> c.isDigit() }.take(6); reconnectRequested = false },
                 label = { Text("Código do receptor") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -275,8 +340,18 @@ private fun FixReceiverCard(id: String, label: String, host: String, currentCode
             )
             Button(
                 enabled = newHost.isNotBlank() && newCode.length == 6,
-                onClick = { MultiSpeakerController.updateRemote(id, newLabel, newHost, newCode) }
-            ) { Text("Salvar e reconectar") }
+                onClick = {
+                    reconnectRequested = true
+                    MultiSpeakerController.updateRemote(id, newLabel, newHost, newCode)
+                }
+            ) { Text(if (reconnectRequested) "Reconectando…" else "Salvar e reconectar") }
+            if (reconnectRequested) {
+                Text(
+                    "Dados salvos. O socket Wi-Fi foi reaberto e o pareamento foi enviado novamente. Aguarde a confirmação acima.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 }

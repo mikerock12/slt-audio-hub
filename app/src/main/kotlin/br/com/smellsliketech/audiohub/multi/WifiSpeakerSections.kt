@@ -70,6 +70,7 @@ fun WifiSpeakersGroupSection(localOutputName: String?, onOpenMulti: () -> Unit) 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         MultiSpeakerController.addToPlaylist(uris)
     }
+    val startCapture = rememberExternalCaptureStarter()
     val total = 1 + state.remotes.size
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -91,7 +92,7 @@ fun WifiSpeakersGroupSection(localOutputName: String?, onOpenMulti: () -> Unit) 
             }
         }
         MessageCard(state.message)
-        PlayerCard(state, onPick = { picker.launch(arrayOf("audio/*")) })
+        PlayerCard(state, onPick = { picker.launch(arrayOf("audio/*")) }, onStartCapture = startCapture)
         PresetRow()
         EndpointList(state, nowMs, localOutputName)
     }

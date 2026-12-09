@@ -97,10 +97,16 @@ class LanStreamSender {
      */
     fun rebind(binder: ((DatagramSocket) -> Unit)?) {
         val fresh = DatagramSocket().apply { soTimeout = 500 }
-        if (binder != null) runCatching { binder(fresh) }
+        try {
+            binder?.invoke(fresh)
+        } catch (error: Exception) {
+            runCatching { fresh.close() }
+            throw error
+        }
         val old = socket
         socket = fresh
         runCatching { old.close() }
+        links.keys.forEach { id -> updateStatus(id) { RemoteLinkStatus() } }
     }
 
     fun sendAudio(audio: LanMessage.Audio, playAtSenderUs: Long) {
