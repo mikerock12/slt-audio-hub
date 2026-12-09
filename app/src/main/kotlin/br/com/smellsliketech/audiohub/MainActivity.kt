@@ -759,7 +759,18 @@ private fun AboutScreen(updateState: AppUpdateStatus, onCheck: () -> Unit) {
             Text("Build ${BuildConfig.VERSION_CODE} · Smells Like Tech", style = MaterialTheme.typography.bodySmall)
         }
         item {
-            Text("Central de áudio para Android com player local, grupos de caixas e diagnóstico de rotas Bluetooth. O compartilhamento usa as saídas disponibilizadas pelo sistema.")
+            Text("Central multicaixas com SLT Receiver por Wi-Fi, sincronização por relógio e calibração acústica, volume/EQ/canal/atraso por caixa, arquivos locais e captura autorizada de players compatíveis.")
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Novidades na 0.6.0-beta.1", fontWeight = FontWeight.Bold)
+                    Text("• Reconexão real do Receiver: socket recriado, retry automático e erros de Wi-Fi visíveis.")
+                    Text("• Captura autorizada de áudio de outros apps para os SLT Receivers, sem contornar DRM.")
+                    Text("• Mesma timeline e ajustes individuais em 2 ou mais Receivers. A saída original do aparelho principal não é anunciada como isolada/sincronizada.")
+                    Text("• Sobre e verificação de atualização também no SLT Receiver.")
+                }
+            }
         }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
